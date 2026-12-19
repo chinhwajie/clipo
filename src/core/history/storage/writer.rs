@@ -192,10 +192,8 @@ impl HistoryWriter {
         // Publish newly staged images before taking the SQLite write lock.
         // Existing images already own their object file.
         for entry in entries {
-            if let Payload::Image {
-                source: ImageSource::Staged(source),
-                ..
-            } = entry.payload.as_ref()
+            if let Payload::Image { source, .. } = entry.payload.as_ref()
+                && let Some(source) = source.staged_path()
             {
                 let id = entry.summary.id.0;
                 if !published.contains(&id)

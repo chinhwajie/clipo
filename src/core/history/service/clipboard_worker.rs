@@ -204,7 +204,7 @@ fn unavailable(shared: &SharedHistory, input: mpsc::Receiver<Command>, error: &'
                 state.checked = ticket;
                 shared.notify();
             }
-            Command::Copy(_, reply) => {
+            Command::Copy(_entry, reply) => {
                 let _ = reply.try_send(Err(error));
             }
         }

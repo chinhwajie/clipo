@@ -8,7 +8,7 @@ use std::{
 };
 
 use super::storage::StorageStats;
-use super::{Capture, EntryId, EntrySummary, ImageSource, PAGE, Page, Payload, pending_overlay};
+use super::{Capture, EntryId, EntrySummary, PAGE, Page, Payload, pending_overlay};
 use crate::core::settings::{MIB, SearchMode, Settings};
 use async_channel::{Receiver, Sender};
 
@@ -87,14 +87,10 @@ impl HistoryState {
         entries.fold((0, 0), |(memory, disk), e| {
             let n = e.summary.byte_count;
             match e.payload.as_ref() {
-                Payload::Image {
-                    source: ImageSource::Staged(_),
-                    ..
-                } => (memory, disk + n),
-                Payload::Image {
-                    source: ImageSource::Saved(_),
-                    ..
-                } => (memory, disk),
+                Payload::Image { source, bytes, .. } if source.staged_path().is_some() => {
+                    (memory, disk + bytes)
+                }
+                Payload::Image { .. } => (memory, disk),
                 _ => (memory + n, disk),
             }
         })
