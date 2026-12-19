@@ -1,0 +1,161 @@
+name: Package Clipo
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: package-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  metadata:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - id: version
+        run: |
+          python3 - <<'PY'
+          import os
+          import re
+          import tomllib
+
+          with open("Cargo.toml", "rb") as manifest:
+              version = tomllib.load(manifest)["package"]["version"]
+          if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
+              raise SystemExit("Packaging expects a numeric major.minor.patch version")
+          if os.environ["GITHUB_EVENT_NAME"] == "push" and os.environ["GITHUB_REF_NAME"] != f"v{version}":
+              raise SystemExit(f"Release tag must match Cargo.toml: v{version}")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              print(f"version={version}", file=output)
+          PY
+
+  macos:
+    needs: metadata
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '13.0'
+      PACKAGE_VERSION: ${{ needs.metadata.outputs.version }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - run: rustup update stable && rustup target add --toolchain stable aarch64-apple-darwin
+      - run: cargo +stable build --locked --release --target aarch64-apple-darwin
+      - run: bash packaging/macos/package.sh target/aarch64-apple-darwin/release/clipo dist "$PACKAGE_VERSION"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: clipo-macos-arm64
+          path: dist/*.dmg
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  windows:
+    needs: metadata
+    runs-on: windows-2025
+    timeout-minutes: 60
+    env:
+      PACKAGE_VERSION: ${{ needs.metadata.outputs.version }}
+      RUSTFLAGS: -C target-feature=+crt-static
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - run: rustup update stable; if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - run: cargo +stable build --locked --release --target x86_64-pc-windows-msvc
+      - name: Build and smoke-test the installer
+        shell: pwsh
+        run: |
+          $compiler = Join-Path ${env:ProgramFiles(x86)} 'NSIS\makensis.exe'
+          if (-not (Test-Path $compiler)) {
+            choco install nsis --yes --no-progress
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+          $dist = New-Item -ItemType Directory -Force 'dist'
+          $installer = Join-Path $dist.FullName "Clipo-$env:PACKAGE_VERSION-windows-amd64.exe"
+          $binary = (Resolve-Path 'target/x86_64-pc-windows-msvc/release/clipo.exe').Path
+          & $compiler /WX "/DAPP_BINARY=$binary" "/DAPP_VERSION=$env:PACKAGE_VERSION" "/DOUTPUT_FILE=$installer" 'packaging/windows/installer.nsi'
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $installDir = Join-Path $env:RUNNER_TEMP 'clipo-install-test'
+          $process = Start-Process -FilePath $installer -ArgumentList "/S /D=$installDir" -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "Installer exited with $($process.ExitCode)" }
+          $installed = Join-Path $installDir 'Clipo.exe'
+          if ((Get-FileHash $installed).Hash -ne (Get-FileHash $binary).Hash) {
+            throw 'Installed executable does not match the amd64 build'
+          }
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: clipo-windows-amd64
+          path: dist/*.exe
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  linux:
+    needs: metadata
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      PACKAGE_VERSION: ${{ needs.metadata.outputs.version }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - run: sudo bash packaging/linux/install-build-deps.sh
+      - run: rustup update stable && rustup target add --toolchain stable x86_64-unknown-linux-gnu
+      - run: cargo +stable build --locked --release --target x86_64-unknown-linux-gnu
+      - run: bash packaging/linux/package.sh target/x86_64-unknown-linux-gnu/release/clipo dist "$PACKAGE_VERSION"
+      - name: Install the package
+        run: |
+          sudo apt-get install -y --no-install-recommends "./dist/clipo_${PACKAGE_VERSION}_amd64.deb"
+          test -x /usr/bin/clipo
+          test "$(dpkg-query -W -f='${Architecture}' clipo)" = amd64
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: clipo-linux-amd64
+          path: dist/*.deb
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  release:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: [metadata, macos, windows, linux]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PACKAGE_VERSION: ${{ needs.metadata.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          pattern: clipo-*
+          path: dist
+          merge-multiple: true
+      - name: Publish release
+        working-directory: dist
+        run: |
+          packages=(
+            "Clipo-${PACKAGE_VERSION}-macos-arm64.dmg"
+            "Clipo-${PACKAGE_VERSION}-windows-amd64.exe"
+            "clipo_${PACKAGE_VERSION}_amd64.deb"
+          )
+          sha256sum "${packages[@]}" > SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" "${packages[@]}" SHA256SUMS.txt \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --title "Clipo $PACKAGE_VERSION"

@@ -51,3 +51,17 @@ cargo test --locked
 ```
 
 macOS 集成测试使用独立命名的 NSPasteboard、临时数据库和临时登录项文件。覆盖写锁持续 500 ms 时的即时唤起、文本和图片回放、多文件顺序、重启、容量清理，以及 10,000 条短文本的分页和全文匹配。
+
+## 安装包
+
+在 GitHub 的 **Actions → Package Clipo → Run workflow** 可手动生成三端安装包。手动构建的安装包可在对应运行记录的 Artifacts 下载，保留 7 天。
+
+| 系统 | 安装包 | 构建环境 |
+| --- | --- | --- |
+| macOS 13+，Apple Silicon | `Clipo-<版本>-macos-arm64.dmg` | `macos-15` |
+| Windows x64 | `Clipo-<版本>-windows-amd64.exe` | `windows-2025` |
+| Ubuntu 24.04 amd64 | `clipo_<版本>_amd64.deb` | `ubuntu-24.04` |
+
+推送与 `Cargo.toml` 版本一致的 `v<版本>` 标签后，工作流在三个安装包均构建成功时创建 GitHub Release，并附上 `SHA256SUMS.txt`。Linux 包以 Ubuntu 24.04 为构建基线，其他发行版需要分别验证。Windows 和 Linux 的原生剪贴板采集仍待接入。
+
+当前 DMG 中的应用使用临时签名，尚未使用 Apple Developer ID 签名和公证。Windows 安装包尚未做 Authenticode 签名。下载后的系统提示取决于各平台的安全设置。
