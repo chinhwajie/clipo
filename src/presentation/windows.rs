@@ -171,6 +171,8 @@ fn open_history(
             {
                 window.remove_window();
             } else {
+                #[cfg(target_os = "windows")]
+                crate::platform::window_icon::apply(window);
                 enable_history_resize(window);
                 position.apply(window);
                 window.activate_window();
@@ -222,6 +224,8 @@ pub(crate) fn show_settings(cx: &mut App) {
             ..Default::default()
         },
         |window, cx| {
+            #[cfg(target_os = "windows")]
+            crate::platform::window_icon::apply(window);
             window.set_window_title("Clipo Settings");
             cx.new(|cx| SettingsView::new(window, cx))
         },

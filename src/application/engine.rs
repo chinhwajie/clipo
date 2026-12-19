@@ -205,7 +205,9 @@ impl History {
         };
         #[cfg(target_os = "macos")]
         let initial = crate::platform::clipboard::Board::open(board.as_deref()).version();
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(target_os = "windows")]
+        let initial = crate::platform::clipboard::version();
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
         let initial = 0;
         std::thread::spawn(move || {
             if let Err(error) = workers::run(&root, shared.clone(), requests, board, initial) {

@@ -36,7 +36,25 @@ impl Board {
         self.0.changeCount()
     }
 
-    pub fn read(&self, root: &Path, settings: &Settings) -> Result<Option<Payload>, &'static str> {
+    pub fn change_since(&self, previous: isize) -> Option<isize> {
+        let current = self.version();
+        (current != previous).then_some(current)
+    }
+
+    pub fn capture(
+        &self,
+        root: &Path,
+        settings: &Settings,
+        current: isize,
+    ) -> super::ClipboardRead {
+        let value = self.read(root, settings);
+        if self.version() != current {
+            return Err("Clipboard changed during capture");
+        }
+        Ok((current, value))
+    }
+
+    fn read(&self, root: &Path, settings: &Settings) -> Result<Option<Payload>, &'static str> {
         let Some(items) = self.0.pasteboardItems() else {
             return Ok(None);
         };

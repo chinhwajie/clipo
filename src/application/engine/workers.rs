@@ -1,10 +1,20 @@
 use super::*;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 use crate::platform::clipboard::Board;
 use crate::storage::{self, Database, Reader};
 use anyhow::{Result, ensure};
 use image::{ImageFormat, ImageReader, Limits};
 use std::{path::Path, thread, time::Duration};
+
+#[cfg(target_os = "macos")]
+fn clipboard_scope<T>(work: impl FnOnce() -> T) -> T {
+    objc2::rc::autoreleasepool(|_| work())
+}
+
+#[cfg(target_os = "windows")]
+fn clipboard_scope<T>(work: impl FnOnce() -> T) -> T {
+    work()
+}
 
 pub(super) fn run(
     root: &Path,
@@ -97,7 +107,7 @@ fn write_loop(root: &Path, shared: &Shared, db: &mut Database) {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 fn capture_loop(
     root: &Path,
     shared: &Shared,
@@ -107,7 +117,17 @@ fn capture_loop(
     mut version: isize,
     mut last: u64,
 ) {
-    let board = objc2::rc::autoreleasepool(|_| Board::open(name.as_deref()));
+    #[cfg(target_os = "macos")]
+    let board = clipboard_scope(|| Board::open(name.as_deref()));
+    #[cfg(target_os = "windows")]
+    let board = match Board::open() {
+        Ok(board) => board,
+        Err(error) => {
+            unavailable(shared, input, error);
+            return;
+        }
+    };
+    let _ = name;
     let poll = Duration::from_millis(250);
     let mut delay = poll;
     loop {
@@ -116,10 +136,9 @@ fn capture_loop(
             Ok(cmd) => Some(cmd),
             Err(mpsc::RecvTimeoutError::Timeout) => None,
         };
-        objc2::rc::autoreleasepool(|_| {
+        clipboard_scope(|| {
             delay = poll;
-            let current = board.version();
-            if current != version {
+            if let Some(current) = board.change_since(version) {
                 let settings = {
                     let mut state = shared.lock();
                     state.reading = true;
@@ -127,34 +146,40 @@ fn capture_loop(
                     state.settings.clone()
                 };
                 shared.notify();
-                let value = board.read(root, &settings);
-                let changed_again = board.version() != current;
-                version = current;
-                let capture = match value {
-                    Ok(Some(payload)) if !changed_again => {
-                        last += 1;
-                        Ok(Some(Arc::new(Capture::new(EntryId(last), payload))))
-                    }
-                    Ok(_) => Ok(None),
-                    Err(error) => Err(error),
-                };
+                let capture = board
+                    .capture(root, &settings, current)
+                    .map(|(observed, value)| {
+                        let value = value.map(|payload| {
+                            payload.filter(|_| observed != version).map(|payload| {
+                                last += 1;
+                                Arc::new(Capture::new(EntryId(last), payload))
+                            })
+                        });
+                        (observed, value)
+                    });
                 let mut state = shared.lock();
-                state.reading = changed_again;
-                if changed_again {
-                    delay = Duration::from_millis(1);
-                    state.warning = Some("Clipboard changed during capture");
-                } else {
-                    match capture {
-                        Ok(Some(entry))
-                            if entry.summary.byte_count <= state.settings.storage_mib * MIB =>
-                        {
-                            state.queue.push_back(entry);
-                            state.trim_buffer();
-                            shared.wake.notify_one();
+                state.reading = capture.is_err();
+                match capture {
+                    Ok((observed, value)) => {
+                        version = observed;
+                        match value {
+                            Ok(Some(entry)) => {
+                                if entry.summary.byte_count <= state.settings.storage_mib * MIB {
+                                    state.queue.push_back(entry);
+                                    state.trim_buffer();
+                                    shared.wake.notify_one();
+                                } else {
+                                    state.warning = Some("Copy exceeds storage limit");
+                                }
+                            }
+                            Ok(None) => {}
+                            Err(error) => state.warning = Some(error),
                         }
-                        Ok(Some(_)) => state.warning = Some("Copy exceeds storage limit"),
-                        Ok(None) => {}
-                        Err(error) => state.warning = Some(error),
+                    }
+                    Err(error) => {
+                        delay =
+                            Duration::from_millis(if cfg!(target_os = "macos") { 1 } else { 25 });
+                        state.warning = Some(error);
                     }
                 }
                 shared.notify();
@@ -181,7 +206,7 @@ fn capture_loop(
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 fn capture_loop(
     _: &Path,
     shared: &Shared,
@@ -191,17 +216,27 @@ fn capture_loop(
     _: isize,
     _: u64,
 ) {
+    unavailable(
+        shared,
+        input,
+        "Clipboard capture is unavailable on this platform",
+    );
+}
+
+#[cfg(not(target_os = "macos"))]
+fn unavailable(shared: &Shared, input: mpsc::Receiver<Command>, error: &'static str) {
+    shared.lock().warning = Some(error);
+    shared.notify();
     while let Ok(command) = input.recv() {
         match command {
             Command::Stop => break,
             Command::Check(ticket) => {
                 let mut state = shared.lock();
                 state.checked = ticket;
-                state.warning = Some("Clipboard capture currently requires macOS");
                 shared.notify();
             }
             Command::Copy(_, reply) => {
-                let _ = reply.try_send(Err("Native replay unavailable"));
+                let _ = reply.try_send(Err(error));
             }
         }
     }

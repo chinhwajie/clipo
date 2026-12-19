@@ -1,5 +1,8 @@
 #[cfg(target_os = "macos")]
 pub(crate) mod clipboard;
+#[cfg(target_os = "windows")]
+#[path = "platform/clipboard_windows.rs"]
+pub(crate) mod clipboard;
 pub(crate) mod desktop;
 pub(crate) mod focus;
 mod hotkey;
@@ -7,8 +10,19 @@ mod hotkey;
 pub(crate) mod login;
 pub(crate) mod placement;
 mod tray;
+#[cfg(target_os = "windows")]
+pub(crate) mod window_icon;
 
 use gpui::{Keystroke, OperatingSystem, Rgba};
+
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+type ClipboardRead = Result<
+    (
+        isize,
+        Result<Option<crate::application::history::Payload>, &'static str>,
+    ),
+    &'static str,
+>;
 
 fn operating_system() -> OperatingSystem {
     #[cfg(target_os = "macos")]

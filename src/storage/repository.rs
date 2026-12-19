@@ -187,7 +187,12 @@ impl Database {
         for entry in entries {
             if let Payload::Image { source, .. } = &entry.payload {
                 let id = entry.summary.id.0;
-                File::open(source.path())?.sync_all()?;
+                // Windows requires a writable handle to flush file data.
+                File::options()
+                    .read(true)
+                    .write(cfg!(windows))
+                    .open(source.path())?
+                    .sync_all()?;
                 fs::hard_link(source.path(), object_path(&self.objects, id))?;
                 published.push(id);
             }

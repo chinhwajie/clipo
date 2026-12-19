@@ -773,6 +773,7 @@ dependencies = [
  "block2 0.6.2",
  "core-foundation",
  "dirs",
+ "embed-resource",
  "futures-lite",
  "global-hotkey",
  "gpui",
