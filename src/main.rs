@@ -1,37 +1,55 @@
-use gpui::{
-    App, AppContext, Bounds, Context, IntoElement, ParentElement, QuitMode, Render, Styled,
-    TaskExt, Window, WindowBounds, WindowOptions, div, px, size,
-};
+mod application;
+mod platform;
+mod presentation;
+mod storage;
 
-struct ClipboardHistory;
+use gpui::{App, Menu, MenuItem, QuitMode};
 
-impl Render for ClipboardHistory {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .size_full()
-            .flex()
-            .items_center()
-            .justify_center()
-            .child("Clipboard history")
-    }
-}
+use platform::desktop::{self, DesktopEvent};
+use presentation::{CloseWindow, FocusSearch, OpenSettings, Quit};
 
 fn main() {
     gpui_platform::application()
-        .with_quit_mode(QuitMode::LastWindowClosed)
+        .with_quit_mode(QuitMode::Explicit)
         .run(|cx: &mut App| {
-            let bounds = Bounds::centered(None, size(px(480.0), px(360.0)), cx);
-            cx.open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(bounds)),
-                    ..Default::default()
-                },
-                |window, cx| {
-                    window.set_window_title("Clipo");
-                    cx.new(|_| ClipboardHistory)
-                },
-            )
-            .detach_and_log_err(cx);
-            cx.activate(true);
+            let desktop_events = desktop::initialize(cx);
+            presentation::initialize(storage::SampleHistory::new(), cx);
+            cx.spawn(async move |cx| {
+                while let Ok(event) = desktop_events.recv().await {
+                    cx.update(|cx| match event {
+                        DesktopEvent::OpenHistory => presentation::show_history(cx),
+                        DesktopEvent::OpenSettings => presentation::show_settings(cx),
+                        DesktopEvent::Quit => cx.quit(),
+                        DesktopEvent::ShortcutPressed(id) if desktop::matches_shortcut(id, cx) => {
+                            presentation::show_history(cx);
+                        }
+                        DesktopEvent::ShortcutPressed(_) => {}
+                        #[cfg(target_os = "macos")]
+                        DesktopEvent::ForegroundChanged(application) => {
+                            presentation::dismiss_history_on_app_switch(&application, cx);
+                        }
+                    });
+                }
+            })
+            .detach();
+            cx.on_action(|_: &FocusSearch, cx| cx.defer(presentation::show_history));
+            cx.on_action(|_: &OpenSettings, cx| cx.defer(presentation::show_settings));
+            cx.on_action(|_: &Quit, cx| cx.quit());
+
+            if cfg!(target_os = "macos") {
+                cx.set_menus([
+                    Menu::new("Clipo").items([
+                        MenuItem::action("Settings…", OpenSettings),
+                        MenuItem::separator(),
+                        MenuItem::action("Quit Clipo", Quit),
+                    ]),
+                    Menu::new("History").items([
+                        MenuItem::action("Search History", FocusSearch),
+                        MenuItem::action("Close Window", CloseWindow),
+                    ]),
+                ]);
+            }
+
+            presentation::show_history(cx);
         });
 }

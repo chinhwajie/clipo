@@ -5,11 +5,27 @@ edition = "2024"
 description = "A lightweight desktop clipboard history app"
 
 [dependencies]
+async-channel = "2.5"
+global-hotkey = "0.11"
+tray-icon = { version = "0.28", default-features = false }
+futures-lite = "2.6"
 gpui = "0.3.0"
+raw-window-handle = "0.6"
 gpui_platform = { version = "0.3.0", default-features = false }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+accessibility-sys = "0.2"
+block2 = "0.6"
+core-foundation = "0.10"
+objc2 = "0.6"
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["NSGeometry", "NSNotification", "NSOperation", "block2"] }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSApplication", "NSRunningApplication", "NSWorkspace", "NSButton", "NSColor", "NSColorSpace", "NSEvent", "NSScreen", "NSView", "NSWindow", "objc2-core-foundation"] }
 gpui_platform = { version = "0.3.0", default-features = false, features = ["font-kit", "runtime_shaders"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gpui_platform = { version = "0.3.0", default-features = false, features = ["wayland", "x11"] }
+x11rb = { version = "0.13", features = ["randr"] }
+tray-icon = { version = "0.28", default-features = false, features = ["ksni"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows = { version = "0.62.2", default-features = false, features = ["UI_ViewManagement", "Win32_Graphics_Gdi", "Win32_UI_HiDpi", "Win32_UI_WindowsAndMessaging"] }
