@@ -13,7 +13,18 @@ fn main() {
         .with_quit_mode(QuitMode::Explicit)
         .run(|cx: &mut App| {
             let desktop_events = desktop::initialize(cx);
-            presentation::initialize(storage::SampleHistory::new(), cx);
+            let Ok(root) = storage::directory() else {
+                eprintln!("Clipo cannot open its data folder.");
+                cx.quit();
+                return;
+            };
+            let settings = storage::load_settings(&root).unwrap_or_else(|_| {
+                eprintln!("Could not load settings. Using defaults.");
+                Default::default()
+            });
+            let (history, events) =
+                application::engine::History::start(root, settings.clone(), None);
+            presentation::initialize(history, events, settings, cx);
             cx.spawn(async move |cx| {
                 while let Ok(event) = desktop_events.recv().await {
                     cx.update(|cx| match event {
@@ -50,6 +61,8 @@ fn main() {
                 ]);
             }
 
-            presentation::show_history(cx);
+            if !std::env::args_os().any(|arg| arg == "--background") {
+                presentation::show_history(cx);
+            }
         });
 }

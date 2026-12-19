@@ -64,17 +64,33 @@ pub(super) fn create(on_action: impl Fn(TrayAction) + Send + Sync + 'static) -> 
 }
 
 fn icon_pixels() -> Vec<u8> {
-    let mut pixels = Vec::with_capacity(20 * 20 * 4);
-    for y in 0..20 {
-        for x in 0..20 {
-            let box_edge = (4..16).contains(&x)
-                && (4..18).contains(&y)
-                && (x == 4 || x == 15 || y == 4 || y == 17);
-            let clip = (8..12).contains(&x) && (2..6).contains(&y);
-            let line = (7..13).contains(&x) && (y == 9 || y == 12 || y == 15);
-            let alpha = if box_edge || clip || line { 255 } else { 0 };
-            pixels.extend_from_slice(&[82, 125, 191, alpha]);
-        }
-    }
-    pixels
+    // The alpha mask separates the cards and keeps the slot readable in a
+    // system-tinted status icon on both light and dark menu bars.
+    let glyph = [
+        "....................",
+        "....................",
+        "....................",
+        ".......#########....",
+        ".......##########...",
+        "...............##...",
+        "....#########..##...",
+        "...###########.##...",
+        "...###########.##...",
+        "...##.......##.##...",
+        "...###########.##...",
+        "...###########.##...",
+        "...###########.##...",
+        "...###########.##...",
+        "...###########......",
+        "...###########......",
+        "....#########.......",
+        "....................",
+        "....................",
+        "....................",
+    ];
+    glyph
+        .into_iter()
+        .flat_map(|row| row.bytes())
+        .flat_map(|pixel| [113, 131, 164, if pixel == b'#' { 255 } else { 0 }])
+        .collect()
 }

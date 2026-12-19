@@ -1,12 +1,10 @@
-use std::rc::Rc;
-
 use gpui::{
     App, AppContext, Bounds, Global, Pixels, Size, TaskExt, WindowBounds, WindowDecorations,
     WindowHandle, WindowKind, WindowOptions, px, size,
 };
 
 use crate::{
-    application::history::HistorySource,
+    application::engine::History,
     platform::{
         focus::ExternalApplication,
         placement::{HistoryPlacement, enable_history_resize},
@@ -16,7 +14,6 @@ use crate::{
 use super::{history_panel::HistoryPanel, settings_view::SettingsView};
 
 struct WindowSession {
-    history_source: Rc<dyn HistorySource>,
     history_requests: HistoryRequests,
     opening_settings: bool,
 }
@@ -72,9 +69,8 @@ impl Default for HistoryLayout {
 
 impl Global for HistoryLayout {}
 
-pub(super) fn initialize(source: impl HistorySource + 'static, cx: &mut App) {
+pub(super) fn initialize(cx: &mut App) {
     cx.set_global(WindowSession {
-        history_source: Rc::new(source),
         history_requests: HistoryRequests::default(),
         opening_settings: false,
     });
@@ -82,6 +78,7 @@ pub(super) fn initialize(source: impl HistorySource + 'static, cx: &mut App) {
 }
 
 pub(crate) fn show_history(cx: &mut App) {
+    cx.global::<History>().check_now();
     if let Some(history) = find_window::<HistoryPanel>(cx)
         && history
             .update(cx, |panel, window, cx| {
@@ -148,7 +145,7 @@ fn open_history(
     }
 
     let bounds = Bounds::centered(None, cx.global::<HistoryLayout>().window_size, cx);
-    let source = Rc::clone(&cx.global::<WindowSession>().history_source);
+
     Some(cx.open_window(
         WindowOptions {
             titlebar: None,
@@ -179,7 +176,7 @@ fn open_history(
                 window.activate_window();
                 activate_panel_application(cx);
             }
-            cx.new(|cx| HistoryPanel::new(source, previous_app, window, cx))
+            cx.new(|cx| HistoryPanel::new(previous_app, window, cx))
         },
     ))
 }
@@ -217,11 +214,11 @@ pub(crate) fn show_settings(cx: &mut App) {
         return;
     }
     session.opening_settings = true;
-    let bounds = Bounds::centered(None, size(px(490.), px(240.)), cx);
+    let bounds = Bounds::centered(None, size(px(730.), px(456.)), cx);
     let opening = cx.open_window(
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
-            window_min_size: Some(size(px(440.), px(220.))),
+            window_min_size: Some(size(px(630.), px(354.))),
             ..Default::default()
         },
         |window, cx| {

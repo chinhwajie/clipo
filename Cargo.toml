@@ -5,21 +5,30 @@ edition = "2024"
 description = "A lightweight desktop clipboard history app"
 
 [dependencies]
+anyhow = "1"
 async-channel = "2.5"
-global-hotkey = "0.11"
-tray-icon = { version = "0.28", default-features = false }
+dirs = "6"
 futures-lite = "2.6"
+global-hotkey = "0.11"
 gpui = "0.3.0"
-raw-window-handle = "0.6"
 gpui_platform = { version = "0.3.0", default-features = false }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "tiff"] }
+raw-window-handle = "0.6"
+rusqlite = { version = "0.44", features = ["bundled", "fallible_uint"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
+tray-icon = { version = "0.28", default-features = false }
+url = "2"
 
 [target.'cfg(target_os = "macos")'.dependencies]
+plist = "1"
 accessibility-sys = "0.2"
 block2 = "0.6"
 core-foundation = "0.10"
 objc2 = "0.6"
-objc2-foundation = { version = "0.3.2", default-features = false, features = ["NSGeometry", "NSNotification", "NSOperation", "block2"] }
-objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSApplication", "NSRunningApplication", "NSWorkspace", "NSButton", "NSColor", "NSColorSpace", "NSEvent", "NSScreen", "NSView", "NSWindow", "objc2-core-foundation"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["NSArray", "NSData", "NSString", "NSURL", "NSGeometry", "NSNotification", "NSOperation", "block2"] }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSPasteboard", "NSPasteboardItem", "NSApplication", "NSRunningApplication", "NSWorkspace", "NSButton", "NSColor", "NSColorSpace", "NSEvent", "NSImage", "NSScreen", "NSView", "NSWindow", "objc2-core-foundation"] }
 gpui_platform = { version = "0.3.0", default-features = false, features = ["font-kit", "runtime_shaders"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]

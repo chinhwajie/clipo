@@ -1,6 +1,11 @@
 use std::sync::Arc;
 
-use super::settings::SearchMode;
+use super::settings::MIB;
+use std::path::{Path, PathBuf};
+use tempfile::TempPath;
+use url::Url;
+
+pub(crate) const PAGE: usize = 64;
 
 const ROW_CHARACTERS: usize = 100;
 const PREVIEW_CHARACTERS: usize = 600;
@@ -9,13 +14,15 @@ const PREVIEW_LINES: usize = 12;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct EntryId(pub u64);
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum EntryKind {
     Text,
     Link,
-    Code,
+    Files,
+    Image,
 }
 
+#[derive(Clone)]
 pub(crate) struct EntrySummary {
     pub id: EntryId,
     pub kind: EntryKind,
@@ -63,12 +70,109 @@ impl EntrySummary {
     }
 }
 
-/// The history panel reads summaries for display and resolves the original
-/// text only for the entry being copied.
-pub(crate) trait HistorySource {
-    fn search(&self, query: &str, mode: SearchMode) -> Vec<EntryId>;
-    fn summary(&self, id: EntryId) -> Option<&EntrySummary>;
-    fn text(&self, id: EntryId) -> Option<&str>;
+pub(crate) const MAX_IMAGE: usize = 64 * MIB;
+pub(crate) const MAX_FILES: usize = 256;
+
+pub(crate) enum ImageSource {
+    Staged(TempPath),
+    Saved(PathBuf),
+}
+
+impl ImageSource {
+    pub fn path(&self) -> &Path {
+        match self {
+            Self::Staged(file) => file.as_ref(),
+            Self::Saved(path) => path,
+        }
+    }
+}
+
+pub(crate) enum Payload {
+    Text(String),
+    Files(Vec<String>),
+    Image {
+        format: String,
+        source: ImageSource,
+        bytes: usize,
+    },
+}
+
+pub(crate) fn file_path(url: &str) -> Option<PathBuf> {
+    Url::parse(url).ok()?.to_file_path().ok()
+}
+
+pub(crate) fn display_files(urls: &[String]) -> String {
+    urls.iter()
+        .map(|url| {
+            file_path(url)
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_else(|| url.clone())
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+impl Payload {
+    pub fn summary(&self, id: EntryId) -> EntrySummary {
+        match self {
+            Self::Text(text) => {
+                let kind = if text.starts_with("https://") || text.starts_with("http://") {
+                    EntryKind::Link
+                } else {
+                    EntryKind::Text
+                };
+                EntrySummary::new(id, kind, text)
+            }
+            Self::Files(urls) => {
+                let mut summary = EntrySummary::new(id, EntryKind::Files, &display_files(urls));
+                let first = urls
+                    .first()
+                    .and_then(|url| file_path(url))
+                    .and_then(|path| path.file_name().map(|s| s.to_string_lossy().into_owned()))
+                    .unwrap_or_else(|| "File".into());
+                let mut name: String = first
+                    .chars()
+                    .take(ROW_CHARACTERS)
+                    .map(|c| if c.is_control() { ' ' } else { c })
+                    .collect();
+                if urls.len() > 1 {
+                    name.push_str(&format!(" +{}", urls.len() - 1));
+                }
+                summary.row_preview = name.into();
+                summary.byte_count = urls.iter().map(String::len).sum();
+                summary
+            }
+            Self::Image { format, bytes, .. } => {
+                let label = format!(
+                    "Image · {}",
+                    format.trim_start_matches("public.").to_uppercase()
+                );
+                let mut summary = EntrySummary::new(id, EntryKind::Image, &label);
+                summary.byte_count = *bytes;
+                summary
+            }
+        }
+    }
+}
+
+pub(crate) struct Capture {
+    pub summary: EntrySummary,
+    pub payload: Payload,
+}
+
+impl Capture {
+    pub fn new(id: EntryId, payload: Payload) -> Self {
+        Self {
+            summary: payload.summary(id),
+            payload,
+        }
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct Page {
+    pub rows: Vec<EntrySummary>,
+    pub more: bool,
 }
 
 pub(crate) struct HistoryResults {

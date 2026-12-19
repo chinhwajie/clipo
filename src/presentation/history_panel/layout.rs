@@ -42,9 +42,10 @@ impl HistoryPanel {
             range
                 .filter_map(|index| {
                     let id = view.results.entry_at(index)?;
-                    let entry = view.source.summary(id)?;
+                    let entry = view.rows.get(index)?;
                     let (_, icon) = kind_display(entry.kind);
                     let selected = view.results.selected_index() == Some(index);
+                    let thumbnail = if selected { view.image.clone() } else { None };
                     let entity = entity.downgrade();
                     Some(
                         div()
@@ -69,6 +70,8 @@ impl HistoryPanel {
                             .on_click(move |_, _, cx| {
                                 let _ = entity.update(cx, |view, cx| {
                                     if view.results.select_entry(index, id) {
+                                        view.message = None;
+                                        view.update_preview(cx);
                                         cx.notify();
                                     }
                                 });
@@ -84,7 +87,14 @@ impl HistoryPanel {
                                     .bg(colors.inset)
                                     .text_xs()
                                     .text_color(colors.muted)
-                                    .child(icon),
+                                    .when(thumbnail.is_none(), |cell| cell.child(icon))
+                                    .when_some(thumbnail, |cell, img| {
+                                        cell.child(
+                                            gpui::img(img)
+                                                .size_full()
+                                                .object_fit(gpui::ObjectFit::Contain),
+                                        )
+                                    }),
                             )
                             .child(
                                 div()
@@ -92,7 +102,16 @@ impl HistoryPanel {
                                     .min_w_0()
                                     .truncate()
                                     .child(SharedString::from(entry.row_preview.clone())),
-                            ),
+                            )
+                            .when(entry.kind == EntryKind::Image, |row| {
+                                row.child(
+                                    div()
+                                        .flex_none()
+                                        .text_xs()
+                                        .text_color(colors.muted)
+                                        .child(size_label(entry.byte_count)),
+                                )
+                            }),
                     )
                 })
                 .collect()
@@ -120,6 +139,14 @@ impl HistoryPanel {
                             .min_w_0()
                             .min_h_0()
                             .p_1()
+                            .when(self.checking, |pane| {
+                                pane.child(
+                                    div()
+                                        .p_1()
+                                        .text_color(colors.muted)
+                                        .child("Reading clipboard…"),
+                                )
+                            })
                             .when(total > 0, |pane| pane.child(list))
                             .when(total == 0, |pane| {
                                 pane.child(
@@ -129,7 +156,13 @@ impl HistoryPanel {
                                         .items_center()
                                         .justify_center()
                                         .text_color(colors.muted)
-                                        .child("No matching items"),
+                                        .child(if self.searching {
+                                            "Searching…"
+                                        } else if self.results.query().is_empty() {
+                                            "Copy something to get started"
+                                        } else {
+                                            "No matching items"
+                                        }),
                                 )
                             }),
                     )
@@ -148,16 +181,34 @@ impl HistoryPanel {
                     .border_color(colors.border)
                     .text_xs()
                     .text_color(colors.muted)
-                    .child(if self.results.query().is_empty() {
-                        if total == 1 {
-                            "1 sample item".to_owned()
-                        } else {
-                            format!("{total} sample items")
-                        }
+                    .child(div().min_w_0().truncate().child(if self.copying {
+                        "Copying…".to_owned()
+                    } else if let Some(message) = self.message.or(self.warning) {
+                        message.to_owned()
+                    } else if self.pending > 0 {
+                        format!("Saving {}…", self.pending)
+                    } else if self.searching {
+                        "Searching…".to_owned()
                     } else if total == 1 {
-                        "1 result".to_owned()
+                        "1 item".into()
                     } else {
-                        format!("{total} results")
+                        format!(
+                            "{total} items{}",
+                            if self.more { " · more available" } else { "" }
+                        )
+                    }))
+                    .when(!self.anchors.is_empty(), |bar| {
+                        bar.child(
+                            button("newer", "‹ Newer", false, colors).on_click(
+                                cx.listener(|view, _, _, cx| view.change_page(false, cx)),
+                            ),
+                        )
+                    })
+                    .when(self.more, |bar| {
+                        bar.child(
+                            button("older", "Older ›", false, colors)
+                                .on_click(cx.listener(|view, _, _, cx| view.change_page(true, cx))),
+                        )
                     })
                     .child("↑ ↓ Navigate  ·  ↵ Copy"),
             )
@@ -238,11 +289,7 @@ impl HistoryPanel {
                     .child("Preview"),
             );
 
-        if let Some(entry) = self
-            .results
-            .selected_id()
-            .and_then(|id| self.source.summary(id))
-        {
+        if let Some(entry) = self.selected() {
             let (label, _) = kind_display(entry.kind);
             pane = pane
                 .child(
@@ -253,6 +300,14 @@ impl HistoryPanel {
                         .overflow_y_scroll()
                         .overflow_x_hidden()
                         .line_height(px(19.))
+                        .when_some(self.image.clone(), |pane, image| {
+                            pane.child(
+                                gpui::img(image)
+                                    .w_full()
+                                    .h(px(186.))
+                                    .object_fit(gpui::ObjectFit::Contain),
+                            )
+                        })
                         .child(SharedString::from(entry.preview.clone()))
                         .when(entry.preview_truncated, |preview| {
                             preview.child(div().text_color(colors.muted).child("Preview shortened"))
@@ -268,12 +323,11 @@ impl HistoryPanel {
                         .pt_1()
                         .border_t_1()
                         .border_color(colors.border)
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(colors.muted)
-                                .child(format!("{} · {} B", label, entry.byte_count)),
-                        ),
+                        .child(div().text_xs().text_color(colors.muted).child(format!(
+                            "{} · {}",
+                            label,
+                            size_label(entry.byte_count)
+                        ))),
                 );
         } else {
             pane = pane.child(
@@ -294,6 +348,15 @@ fn kind_display(kind: EntryKind) -> (&'static str, &'static str) {
     match kind {
         EntryKind::Text => ("Text", "Aa"),
         EntryKind::Link => ("Link", "↗"),
-        EntryKind::Code => ("Code", "‹›"),
+        EntryKind::Image => ("Image", "▧"),
+        EntryKind::Files => ("Files", "▤"),
+    }
+}
+
+fn size_label(bytes: usize) -> String {
+    match bytes {
+        0..1024 => format!("{bytes} B"),
+        1024..1048576 => format!("{:.1} KiB", bytes as f64 / 1024.),
+        _ => format!("{:.2} MiB", bytes as f64 / 1048576.),
     }
 }

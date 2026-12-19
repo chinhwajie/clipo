@@ -28,6 +28,9 @@ struct Desktop {
 impl Global for Desktop {}
 
 pub(crate) fn initialize(cx: &mut App) -> Receiver<DesktopEvent> {
+    #[cfg(target_os = "macos")]
+    set_application_icon();
+
     let (sender, receiver) = async_channel::unbounded();
 
     let hotkey_events = sender.clone();
@@ -68,4 +71,22 @@ pub(crate) fn matches_shortcut(id: u32, cx: &App) -> bool {
 
 pub(crate) fn has_global_shortcut(cx: &App) -> bool {
     cx.global::<Desktop>().shortcuts.is_registered()
+}
+
+#[cfg(target_os = "macos")]
+fn set_application_icon() {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::{NSApplication, NSImage};
+    use objc2_foundation::NSData;
+
+    let Some(main_thread) = MainThreadMarker::new() else {
+        return;
+    };
+    let data = NSData::with_bytes(include_bytes!("../../assets/clipo-icon.png"));
+    let Some(icon) = NSImage::initWithData(main_thread.alloc::<NSImage>(), &data) else {
+        return;
+    };
+    let app = NSApplication::sharedApplication(main_thread);
+    // SAFETY: AppKit is called on the main thread with an owned NSImage.
+    unsafe { app.setApplicationIconImage(Some(&icon)) };
 }

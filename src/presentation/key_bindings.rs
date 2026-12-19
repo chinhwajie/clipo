@@ -1,9 +1,6 @@
 use gpui::{App, Global, KeyBinding, KeyBindingContextPredicate, actions};
 
-use crate::{
-    application::settings::Settings,
-    platform::{self, desktop},
-};
+use crate::{application::settings::Settings, platform::desktop};
 
 actions!(clipo, [FocusSearch, OpenSettings, CloseWindow, Quit]);
 
@@ -14,15 +11,14 @@ const WINDOW_KEY_CONTEXT: &str = "Clipo || ClipoSettings";
 
 impl Global for Settings {}
 
-pub(super) fn initialize(cx: &mut App) {
-    let shortcut = platform::default_shortcut();
-    let mut settings = Settings::default();
-    match install_keymap(Some(shortcut), RegistrationFailure::UseLocalBinding, cx) {
-        Ok(()) => settings.history_shortcut = Some(shortcut.to_owned()),
-        Err(error) => {
-            eprintln!("Clipo could not configure the default shortcut: {error}");
-            install_base_keymap(None, cx);
-        }
+pub(super) fn initialize(settings: Settings, cx: &mut App) {
+    if let Err(error) = install_keymap(
+        settings.history_shortcut.as_deref(),
+        RegistrationFailure::UseLocalBinding,
+        cx,
+    ) {
+        eprintln!("Clipo could not configure the saved shortcut: {error}");
+        install_base_keymap(None, cx);
     }
     cx.set_global(settings);
 }
