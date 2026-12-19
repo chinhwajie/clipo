@@ -2,71 +2,71 @@
     all(target_os = "windows", not(debug_assertions)),
     windows_subsystem = "windows"
 )]
-mod application;
+mod core;
 mod platform;
-mod presentation;
-mod storage;
+mod ui;
 
 use gpui::{App, Menu, MenuItem, QuitMode};
 
 use platform::desktop::{self, DesktopEvent};
-use presentation::{CloseWindow, FocusSearch, OpenSettings, Quit};
+use ui::{CloseWindow, FocusSearch, OpenSettings, Quit};
 
 fn main() {
-    gpui_platform::application()
-        .with_quit_mode(QuitMode::Explicit)
-        .run(|cx: &mut App| {
-            let desktop_events = desktop::initialize(cx);
-            let Ok(root) = storage::directory() else {
-                eprintln!("Clipo cannot open its data folder.");
-                cx.quit();
-                return;
-            };
-            let settings = storage::load_settings(&root).unwrap_or_else(|_| {
-                eprintln!("Could not load settings. Using defaults.");
-                Default::default()
-            });
-            let (history, events) =
-                application::engine::History::start(root, settings.clone(), None);
-            presentation::initialize(history, events, settings, cx);
-            cx.spawn(async move |cx| {
-                while let Ok(event) = desktop_events.recv().await {
-                    cx.update(|cx| match event {
-                        DesktopEvent::OpenHistory => presentation::show_history(cx),
-                        DesktopEvent::OpenSettings => presentation::show_settings(cx),
-                        DesktopEvent::Quit => cx.quit(),
-                        DesktopEvent::ShortcutPressed(id) if desktop::matches_shortcut(id, cx) => {
-                            presentation::show_history(cx);
-                        }
-                        DesktopEvent::ShortcutPressed(_) => {}
-                        #[cfg(target_os = "macos")]
-                        DesktopEvent::ForegroundChanged(application) => {
-                            presentation::dismiss_history_on_app_switch(&application, cx);
-                        }
-                    });
-                }
-            })
-            .detach();
-            cx.on_action(|_: &FocusSearch, cx| cx.defer(presentation::show_history));
-            cx.on_action(|_: &OpenSettings, cx| cx.defer(presentation::show_settings));
-            cx.on_action(|_: &Quit, cx| cx.quit());
-
-            if cfg!(target_os = "macos") {
-                cx.set_menus([
-                    Menu::new("Clipo").items([
-                        MenuItem::action("Settings…", OpenSettings),
-                        MenuItem::separator(),
-                        MenuItem::action("Quit Clipo", Quit),
-                    ]),
-                    Menu::new("History").items([
-                        MenuItem::action("Search History", FocusSearch),
-                        MenuItem::action("Close Window", CloseWindow),
-                    ]),
-                ]);
+    let Ok(root) = core::settings::file::data_directory() else {
+        eprintln!("Clipo cannot open its data folder.");
+        return;
+    };
+    let settings = core::settings::file::load(&root).unwrap_or_else(|_| {
+        eprintln!("Could not load settings. Using defaults.");
+        Default::default()
+    });
+    #[cfg(target_os = "macos")]
+    desktop::prepare_text_input();
+    let app = gpui_platform::application().with_quit_mode(QuitMode::Explicit);
+    #[cfg(target_os = "macos")]
+    let app = if settings.hide_dock_icon {
+        app.with_windowing(gpui::WindowingRequest::Headless)
+    } else {
+        app
+    };
+    app.run(move |cx: &mut App| {
+        let desktop_events = desktop::initialize(cx);
+        let (history, events) = core::history::HistoryService::start(root, settings.clone(), None);
+        ui::initialize(history, events, settings, cx);
+        cx.spawn(async move |cx| {
+            while let Ok(event) = desktop_events.recv().await {
+                cx.update(|cx| match event {
+                    DesktopEvent::OpenHistory => ui::show_history(cx),
+                    DesktopEvent::OpenSettings => ui::show_settings(cx),
+                    DesktopEvent::Quit => cx.quit(),
+                    DesktopEvent::ShortcutPressed(id) if desktop::matches_shortcut(id, cx) => {
+                        ui::show_history(cx);
+                    }
+                    DesktopEvent::ShortcutPressed(_) => {}
+                    #[cfg(target_os = "macos")]
+                    DesktopEvent::ForegroundChanged(application) => {
+                        ui::dismiss_history_on_app_switch(&application, cx);
+                    }
+                });
             }
+        })
+        .detach();
+        cx.on_action(|_: &FocusSearch, cx| cx.defer(ui::show_history));
+        cx.on_action(|_: &OpenSettings, cx| cx.defer(ui::show_settings));
+        cx.on_action(|_: &Quit, cx| cx.quit());
 
-            if !std::env::args_os().any(|arg| arg == "--background") {
-                presentation::show_history(cx);
-            }
-        });
+        if cfg!(target_os = "macos") {
+            cx.set_menus([
+                Menu::new("Clipo").items([
+                    MenuItem::action("Settings…", OpenSettings),
+                    MenuItem::separator(),
+                    MenuItem::action("Quit Clipo", Quit),
+                ]),
+                Menu::new("History").items([
+                    MenuItem::action("Search History", FocusSearch),
+                    MenuItem::action("Close Window", CloseWindow),
+                ]),
+            ]);
+        }
+    });
 }
