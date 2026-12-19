@@ -1,0 +1,15 @@
+[package]
+name = "clipo"
+version = "0.1.0"
+edition = "2024"
+description = "A lightweight desktop clipboard history app"
+
+[dependencies]
+gpui = "0.3.0"
+gpui_platform = { version = "0.3.0", default-features = false }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+gpui_platform = { version = "0.3.0", default-features = false, features = ["font-kit", "runtime_shaders"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gpui_platform = { version = "0.3.0", default-features = false, features = ["wayland", "x11"] }
