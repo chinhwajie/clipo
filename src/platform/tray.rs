@@ -93,13 +93,25 @@ pub(super) fn create(
 }
 
 #[cfg(target_os = "windows")]
-fn status_icon() -> Result<Icon, tray_icon::BadIcon> {
+fn status_icon() -> anyhow::Result<Icon> {
     // Use the system's small-icon dimensions for the embedded tray resource.
-    Icon::from_resource(2, None)
+    Ok(Icon::from_resource(2, None)?)
 }
 
-#[cfg(not(target_os = "windows"))]
-fn status_icon() -> Result<Icon, tray_icon::BadIcon> {
+#[cfg(target_os = "linux")]
+fn status_icon() -> anyhow::Result<Icon> {
+    // Share the Windows tray artwork so both platforms use the same outline.
+    let icon = image::load_from_memory_with_format(
+        include_bytes!("../../packaging/windows/clipo-tray.ico"),
+        image::ImageFormat::Ico,
+    )?
+    .into_rgba8();
+    let (width, height) = icon.dimensions();
+    Ok(Icon::from_rgba(icon.into_raw(), width, height)?)
+}
+
+#[cfg(target_os = "macos")]
+fn status_icon() -> anyhow::Result<Icon> {
     // The alpha mask separates the cards and keeps the slot readable in a
     // system-tinted status icon on both light and dark menu bars.
     let glyph = [
@@ -129,5 +141,5 @@ fn status_icon() -> Result<Icon, tray_icon::BadIcon> {
         .flat_map(|row| row.bytes())
         .flat_map(|pixel| [113, 131, 164, if pixel == b'#' { 255 } else { 0 }])
         .collect();
-    Icon::from_rgba(pixels, 20, 20)
+    Ok(Icon::from_rgba(pixels, 20, 20)?)
 }
