@@ -6,7 +6,7 @@ mod core;
 mod platform;
 mod ui;
 
-use gpui::{App, Menu, MenuItem, QuitMode};
+use gpui::{App, Menu, MenuItem};
 
 use platform::desktop::{self, DesktopCommand, DesktopEvent};
 use ui::{CheckForUpdates, CloseWindow, FocusSearch, OpenAbout, OpenSettings, Quit};
@@ -33,15 +33,7 @@ fn main() {
         eprintln!("Could not load settings. Using defaults.");
         Default::default()
     });
-    #[cfg(target_os = "macos")]
-    desktop::prepare_text_input();
-    let app = gpui_platform::application().with_quit_mode(QuitMode::Explicit);
-    #[cfg(target_os = "macos")]
-    let app = if settings.hide_dock_icon {
-        app.with_windowing(gpui::WindowingRequest::Headless)
-    } else {
-        app
-    };
+    let app = desktop::application(&settings);
     app.run(move |cx: &mut App| {
         let desktop_events = desktop::initialize(cx);
         let (history, events) = core::history::HistoryService::start(root, settings.clone(), None);

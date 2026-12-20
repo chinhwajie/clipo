@@ -25,7 +25,7 @@ icons="$root/usr/share/icons/hicolor"
 for size in 32 64 128 256; do
     folder="$icons/${size}x${size}/apps"
     mkdir -p "$folder"
-    convert "$repo/assets/clipo-icon.png" -resize "${size}x${size}" "$folder/app.clipo.png"
+    convert "$repo/assets/clipo-icon-linux.png" -resize "${size}x${size}" "$folder/app.clipo.png"
 done
 
 cat > "$root/DEBIAN/control" <<CONTROL

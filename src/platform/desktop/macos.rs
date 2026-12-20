@@ -1,9 +1,11 @@
 pub(super) mod quit_key;
 
-use gpui::{App, Window};
+use gpui::{App, Application, Task, Window, WindowingRequest};
 use objc2::rc::Retained;
 use objc2_app_kit::{NSView, NSWindow};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+use super::taskbar_icon::{Backend, Change, Control};
 
 pub(crate) fn prepare_text_input() {
     use objc2::{
@@ -23,20 +25,70 @@ pub(crate) fn prepare_text_input() {
     }
 }
 
-pub(crate) fn set_dock_icon_hidden(hidden: bool, window: &gpui::Window, cx: &mut App) {
-    use gpui::ActivationPolicy;
+pub(super) struct TaskbarIcon;
 
-    // AppKit can deactivate the app when its Dock policy changes. Keep the
-    // settings window that initiated the change visible and key.
-    window.defer(cx, move |window, cx| {
-        cx.set_activation_policy(if hidden {
-            ActivationPolicy::Accessory
+impl Backend for TaskbarIcon {
+    fn configure_application(app: Application, hidden: bool) -> Application {
+        if hidden {
+            app.with_windowing(WindowingRequest::Headless)
         } else {
-            ActivationPolicy::Regular
+            app
+        }
+    }
+
+    fn control(_: &Window) -> Option<Control> {
+        Some(Control {
+            label: "Hide Dock icon",
+            help: "Keep Clipo available in the menu bar.",
+        })
+    }
+
+    fn apply(hidden: bool, window: &Window, cx: &mut App) -> Task<Change> {
+        use gpui::ActivationPolicy;
+        use objc2::MainThreadMarker;
+        use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy};
+
+        let initiator = window.window_handle();
+        let (sender, receiver) = async_channel::bounded(1);
+        // AppKit may deactivate Clipo during the policy change. Defer until
+        // after the click handler, then restore focus to its Settings window.
+        cx.defer(move |cx| {
+            let (policy, expected) = if hidden {
+                (
+                    ActivationPolicy::Accessory,
+                    NSApplicationActivationPolicy::Accessory,
+                )
+            } else {
+                (
+                    ActivationPolicy::Regular,
+                    NSApplicationActivationPolicy::Regular,
+                )
+            };
+            cx.set_activation_policy(policy);
+            let applied = MainThreadMarker::new().is_some_and(|main| {
+                NSApplication::sharedApplication(main).activationPolicy() == expected
+            });
+            let result = if applied {
+                cx.activate(true);
+                let _ = initiator.update(cx, |_, window, _| window.activate_window());
+                Ok(())
+            } else {
+                cx.set_activation_policy(if hidden {
+                    ActivationPolicy::Regular
+                } else {
+                    ActivationPolicy::Accessory
+                });
+                Err("Could not update the Dock icon.")
+            };
+            let _ = sender.try_send(result);
         });
-        cx.activate(true);
-        window.activate_window();
-    });
+        cx.background_executor().spawn(async move {
+            receiver
+                .recv()
+                .await
+                .unwrap_or(Err("Could not update the Dock icon."))
+        })
+    }
 }
 
 pub(super) fn set_unbundled_application_icon() {

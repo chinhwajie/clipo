@@ -69,8 +69,8 @@ pub(crate) struct Settings {
     pub auto_check_updates: bool,
     #[cfg(target_os = "macos")]
     pub hold_to_quit: bool,
-    #[cfg(target_os = "macos")]
-    pub hide_dock_icon: bool,
+    #[serde(rename = "hide_dock_icon")]
+    pub hide_taskbar_icon: bool,
     pub history_shortcut: Option<String>,
     pub buffer_mib: usize,
     pub storage_mib: usize,
@@ -90,8 +90,7 @@ impl Default for Settings {
             auto_check_updates: true,
             #[cfg(target_os = "macos")]
             hold_to_quit: true,
-            #[cfg(target_os = "macos")]
-            hide_dock_icon: false,
+            hide_taskbar_icon: false,
             history_shortcut: Some(crate::platform::shortcut_labels::default_shortcut().to_owned()),
             buffer_mib: 4,
             storage_mib: 512,
@@ -123,6 +122,7 @@ mod tests {
         assert!(defaults.history_geometry == HistoryGeometry::default());
         assert!(defaults.show_history_preview);
         assert!(defaults.auto_check_updates);
+        assert!(!defaults.hide_taskbar_icon);
         #[cfg(target_os = "macos")]
         assert!(defaults.hold_to_quit);
 
@@ -134,14 +134,20 @@ mod tests {
             },
             show_history_preview: false,
             auto_check_updates: false,
+            hide_taskbar_icon: true,
             ..defaults
         };
         let data = serde_json::to_vec(&settings).unwrap();
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&data).unwrap()["hide_dock_icon"],
+            true
+        );
         let restored = serde_json::from_slice::<Settings>(&data)
             .unwrap()
             .validated();
         assert!(restored.history_geometry == settings.history_geometry);
         assert!(!restored.show_history_preview);
         assert!(!restored.auto_check_updates);
+        assert!(restored.hide_taskbar_icon);
     }
 }

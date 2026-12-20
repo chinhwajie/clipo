@@ -18,7 +18,7 @@ pub(super) fn panes(width: Pixels, split_permille: u16) -> (Pixels, Pixels) {
     (left.clamp(min, max), available)
 }
 
-pub(super) fn split_for_width(width: Pixels, left: Pixels) -> u16 {
+pub(in crate::ui) fn split_for_width(width: Pixels, left: Pixels) -> u16 {
     let available = width - px(DIVIDER_WIDTH);
     let (min, max) = list_range(available);
     (left.clamp(min, max).as_f32() / available.as_f32() * 1000.).round() as u16
@@ -33,7 +33,7 @@ pub(in crate::ui) fn popup_width(geometry: HistoryGeometry, preview: bool) -> Pi
     }
 }
 
-pub(super) fn remember_resize(geometry: &mut HistoryGeometry, width: Pixels, preview: bool) {
+pub(in crate::ui) fn remember_resize(geometry: &mut HistoryGeometry, width: Pixels, preview: bool) {
     if preview {
         geometry.width = width.round().as_f32() as u32;
     } else {

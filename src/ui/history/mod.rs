@@ -536,7 +536,14 @@ impl Render for HistoryPanel {
             },
         ));
         #[cfg(target_os = "linux")]
-        let history = history.children(super::linux_window::resize_edges());
+        let history = history.when(
+            matches!(
+                window.window_decorations(),
+                gpui::Decorations::Client { .. }
+            ) && !window.is_maximized()
+                && !window.is_fullscreen(),
+            |history| history.children(super::linux_window::resize_edges()),
+        );
         history
     }
 }

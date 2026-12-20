@@ -24,6 +24,8 @@ On Linux, clipboard capture and replay work on X11 and Wayland compositors that 
 
 Open **Settings** from the Clipo icon to change the shortcut, appearance, capture options, storage limits, or update checks.
 
+On Ubuntu, install the [Linux build dependencies](packaging/linux/install-build-deps.sh) before running Clipo from source with `cargo run --locked`. The GTK4 interface uses libadwaita for the history, settings, and about windows.
+
 Clipo downloads and installs updates in the background on macOS and Windows. Choose **Restart Now** when the update is ready. On Ubuntu, Clipo downloads the update and asks for system authorization when you choose **Install Update**.
 
 ## License

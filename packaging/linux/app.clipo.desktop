@@ -4,5 +4,6 @@ Name=Clipo
 Comment=Browse clipboard history
 Exec=clipo
 Icon=app.clipo
+StartupWMClass=app.clipo
 Terminal=false
 Categories=Utility;

@@ -66,6 +66,8 @@ pub(super) struct SettingsView {
 impl SettingsView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         observe_system_appearance(window, cx);
+        cx.observe_global::<platform::desktop::taskbar_icon::TaskbarIconState>(|_, cx| cx.notify())
+            .detach();
         cx.observe_global::<UpdateStatus>(|_, cx| cx.notify())
             .detach();
         let focus = cx.focus_handle();
@@ -240,7 +242,7 @@ impl Render for SettingsView {
         }
         let (body, caption) = match self.section {
             Section::General => (
-                self.general(&settings, colors, cx),
+                self.general(&settings, colors, window, cx),
                 "Changes are saved automatically on this device.",
             ),
             Section::Capture => (
@@ -255,6 +257,10 @@ impl Render for SettingsView {
         };
         let warning = self
             .error
+            .or_else(|| match self.section {
+                Section::General => platform::desktop::taskbar_icon::error(cx),
+                _ => None,
+            })
             .or(cx.global::<HistoryService>().snapshot().warning);
         let content = div()
             .id("settings-body")

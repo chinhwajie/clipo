@@ -8,6 +8,8 @@ mod windows;
 
 #[cfg(target_os = "linux")]
 use linux::Board;
+#[cfg(target_os = "linux")]
+pub(crate) use linux::{gnome_desktop, set_gnome_dock_icon_hidden};
 #[cfg(target_os = "macos")]
 pub(crate) use macos::Board;
 #[cfg(target_os = "windows")]

@@ -2,6 +2,7 @@ mod gnome;
 mod wayland;
 mod x11;
 
+pub(crate) use gnome::set_dock_icon_hidden as set_gnome_dock_icon_hidden;
 use std::{
     fs::File,
     io::{Read, Write},
@@ -115,7 +116,7 @@ impl Board {
     }
 }
 
-fn gnome_desktop() -> bool {
+pub(crate) fn gnome_desktop() -> bool {
     std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|value| {
         value
             .split(':')

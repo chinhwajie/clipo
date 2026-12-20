@@ -41,6 +41,10 @@ enum Request<'a> {
         mime: &'a str,
         size: usize,
     },
+    #[serde(rename = "dock-visibility")]
+    DockVisibility {
+        hidden: bool,
+    },
 }
 
 #[derive(Deserialize)]
@@ -61,8 +65,14 @@ struct Reply {
 
 impl Board {
     pub fn open() -> Result<Self, &'static str> {
+        let mut board = Self::connect()?;
+        board.initial = board.status()?.version;
+        Ok(board)
+    }
+
+    fn connect() -> Result<Self, &'static str> {
         let runtime = std::env::var_os("XDG_RUNTIME_DIR").ok_or(EXTENSION_REQUIRED)?;
-        let mut board = Self {
+        let board = Self {
             socket: PathBuf::from(runtime).join(SOCKET),
             initial: 0,
         };
@@ -73,7 +83,6 @@ impl Board {
         if !metadata.file_type().is_socket() || metadata.mode() & 0o077 != 0 {
             return Err(EXTENSION_REQUIRED);
         }
-        board.initial = board.status()?.version;
         Ok(board)
     }
 
@@ -171,6 +180,19 @@ impl Board {
             .map_err(|_| DISCONNECTED)?;
         connection.write_all(&header).map_err(|_| DISCONNECTED)?;
         Ok(connection)
+    }
+}
+
+pub(crate) fn set_dock_icon_hidden(hidden: bool) -> Result<(), &'static str> {
+    const UPDATE_REQUIRED: &str =
+        "Hiding the Dock icon requires an updated Clipo Clipboard Bridge and GNOME 50 or newer.";
+    let board = Board::connect().map_err(|_| UPDATE_REQUIRED)?;
+    let mut connection = board.request(&Request::DockVisibility { hidden })?;
+    let reply: Reply = receive(&mut connection)?;
+    if reply.done {
+        Ok(())
+    } else {
+        Err(UPDATE_REQUIRED)
     }
 }
 

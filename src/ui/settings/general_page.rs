@@ -13,6 +13,7 @@ impl SettingsView {
         &self,
         settings: &Settings,
         colors: Palette,
+        window: &gpui::Window,
         cx: &mut Context<Self>,
     ) -> Div {
         let search_modes = segmented_control(
@@ -127,24 +128,15 @@ impl SettingsView {
                 },
             ))),
         );
-        #[cfg(target_os = "macos")]
-        let group = group.child(
-            section(
-                "Hide Dock icon",
-                "Keep Clipo available in the menu bar.",
-                colors,
-            )
-            .child(
-                toggle("hide-dock", settings.hide_dock_icon, colors).on_click(cx.listener(
-                    |_, _, window, cx| {
-                        let hidden = !cx.global::<Settings>().hide_dock_icon;
-                        cx.global_mut::<Settings>().hide_dock_icon = hidden;
-                        platform::desktop::set_dock_icon_hidden(hidden, window, cx);
-                        cx.notify();
-                    },
-                )),
-            ),
-        );
+        let group = group.children(platform::desktop::taskbar_icon::control(window).map(
+            |control| {
+                section(control.label, control.help, colors).child(
+                    toggle("hide-dock", settings.hide_taskbar_icon, colors).on_click(cx.listener(
+                        |_, _, window, cx| platform::desktop::taskbar_icon::toggle(window, cx),
+                    )),
+                )
+            },
+        ));
         #[cfg(target_os = "macos")]
         let group = group.child(
             section(

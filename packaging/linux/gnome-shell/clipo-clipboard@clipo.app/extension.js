@@ -6,6 +6,7 @@ import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 
 const CLIPBOARD = Meta.SelectionType.SELECTION_CLIPBOARD;
 const SOCKET_NAME = 'clipo-gnome-clipboard-v1.sock';
+const APP_ID = 'app.clipo';
 const CHUNK = 64 * 1024;
 const MAX_IMAGE = 64 * 1024 * 1024;
 const MAX_HEADER = 8192;
@@ -96,6 +97,8 @@ export default class ClipoClipboardBridge extends Extension {
         this._replay = null;
         this._version = GLib.get_monotonic_time();
         this._connections = new Set();
+        this._hiddenPids = new Set();
+        this._hiddenWindows = new WeakSet();
         this._uid = new Gio.Credentials().get_unix_user();
         this._socket = Gio.File.new_for_path(GLib.build_filenamev([
             GLib.get_user_runtime_dir(), SOCKET_NAME,
@@ -137,6 +140,11 @@ export default class ClipoClipboardBridge extends Extension {
                 this._version = Math.max(this._version + 1, GLib.get_monotonic_time());
             });
             this._service.start();
+            this._windowMapped = global.window_manager.connect('map', (_manager, actor) => {
+                const window = actor.meta_window;
+                if (this._hiddenPids.has(window.get_pid()))
+                    this._updateDockVisibility(window, true);
+            });
         } catch (error) {
             this.disable();
             throw error;
@@ -144,6 +152,12 @@ export default class ClipoClipboardBridge extends Extension {
     }
 
     disable() {
+        if (this._windowMapped)
+            global.window_manager.disconnect(this._windowMapped);
+        this._windowMapped = 0;
+        for (const actor of global.get_window_actors())
+            this._updateDockVisibility(actor.meta_window, false);
+        this._hiddenPids?.clear();
         if (this._changed)
             this._selection.disconnect(this._changed);
         this._changed = 0;
@@ -166,8 +180,9 @@ export default class ClipoClipboardBridge extends Extension {
         let cancel;
         let timeout = 0;
         try {
+            const peer = connection.get_socket().get_credentials();
             if (!this._service || connections.size >= MAX_CONNECTIONS ||
-                connection.get_socket().get_credentials().get_unix_user() !== this._uid)
+                peer.get_unix_user() !== this._uid)
                 return;
 
             cancel = new Gio.Cancellable();
@@ -205,6 +220,28 @@ export default class ClipoClipboardBridge extends Extension {
                     await reply(output, this._status(), cancel);
                     break;
                 }
+                case 'dock-visibility': {
+                    if (typeof request.hidden !== 'boolean' ||
+                        typeof Meta.Window.prototype.hide_from_window_list !== 'function' ||
+                        typeof Meta.Window.prototype.show_in_window_list !== 'function')
+                        throw new RequestError('unavailable');
+
+                    const pid = peer.get_unix_pid();
+                    for (const hiddenPid of this._hiddenPids) {
+                        if (!GLib.file_test(`/proc/${hiddenPid}`, GLib.FileTest.IS_DIR))
+                            this._hiddenPids.delete(hiddenPid);
+                    }
+                    if (request.hidden)
+                        this._hiddenPids.add(pid);
+                    else
+                        this._hiddenPids.delete(pid);
+                    for (const actor of global.get_window_actors()) {
+                        if (actor.meta_window.get_pid() === pid)
+                            this._updateDockVisibility(actor.meta_window, request.hidden);
+                    }
+                    await reply(output, {done: true}, cancel);
+                    break;
+                }
                 default:
                     throw new RequestError('invalid');
                 }
@@ -221,6 +258,19 @@ export default class ClipoClipboardBridge extends Extension {
             if (cancel)
                 connections.delete(cancel);
             await connection.close_async(PRIORITY, null).catch(() => {});
+        }
+    }
+
+    _updateDockVisibility(window, hidden) {
+        if (window.get_client_type() !== Meta.WindowClientType.WAYLAND ||
+            window.get_wm_class() !== APP_ID)
+            return;
+
+        if (hidden && !window.is_skip_taskbar()) {
+            window.hide_from_window_list();
+            this._hiddenWindows.add(window);
+        } else if (!hidden && this._hiddenWindows.delete(window)) {
+            window.show_in_window_list();
         }
     }
 

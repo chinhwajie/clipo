@@ -208,7 +208,10 @@ fn open_history(
 
     Some(cx.open_window(
         WindowOptions {
-            titlebar: None,
+            titlebar: cfg!(target_os = "linux").then(|| gpui::TitlebarOptions {
+                title: Some("Clipboard History".into()),
+                ..Default::default()
+            }),
             kind: if cfg!(target_os = "macos") {
                 WindowKind::PopUp
             } else {
@@ -218,7 +221,15 @@ fn open_history(
             show: !cfg!(target_os = "macos"),
             is_movable: false,
             is_resizable: true,
-            window_decorations: Some(WindowDecorations::Client),
+            window_decorations: Some(if cfg!(target_os = "linux") {
+                WindowDecorations::Server
+            } else {
+                WindowDecorations::Client
+            }),
+            #[cfg(target_os = "linux")]
+            app_id: Some(crate::platform::desktop::APP_ID.to_owned()),
+            #[cfg(target_os = "linux")]
+            icon: crate::platform::desktop::window_icon(),
             window_min_size: Some(size(
                 px(MIN_LIST_WIDTH),
                 px(HistoryGeometry::MIN_HEIGHT as f32),
@@ -234,8 +245,7 @@ fn open_history(
             {
                 window.remove_window();
             } else {
-                #[cfg(target_os = "windows")]
-                crate::platform::desktop::apply_window_icon(window);
+                crate::platform::desktop::configure_window(window, cx);
                 enable_history_resize(window);
                 position.apply(window);
                 window.activate_window();
@@ -300,12 +310,15 @@ pub(crate) fn show_settings(cx: &mut App) {
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             window_min_size: Some(size(px(630.), px(354.))),
+            #[cfg(target_os = "linux")]
+            app_id: Some(crate::platform::desktop::APP_ID.to_owned()),
+            #[cfg(target_os = "linux")]
+            icon: crate::platform::desktop::window_icon(),
             ..Default::default()
         },
         |window, cx| {
-            #[cfg(target_os = "windows")]
-            crate::platform::desktop::apply_window_icon(window);
             window.set_window_title("Clipo Settings");
+            crate::platform::desktop::configure_window(window, cx);
             cx.new(|cx| SettingsView::new(window, cx))
         },
     );
@@ -320,7 +333,7 @@ pub(crate) fn show_settings(cx: &mut App) {
 
 pub(crate) fn check_for_updates(cx: &mut App) {
     updates::check(cx);
-    show_about(cx);
+    super::show_about(cx);
 }
 
 pub(crate) fn open_update_from_tray(cx: &mut App) {
@@ -355,12 +368,15 @@ pub(crate) fn show_about(cx: &mut App) {
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             is_resizable: false,
+            #[cfg(target_os = "linux")]
+            app_id: Some(crate::platform::desktop::APP_ID.to_owned()),
+            #[cfg(target_os = "linux")]
+            icon: crate::platform::desktop::window_icon(),
             ..Default::default()
         },
         |window, cx| {
-            #[cfg(target_os = "windows")]
-            crate::platform::desktop::apply_window_icon(window);
             window.set_window_title("About Clipo");
+            crate::platform::desktop::configure_window(window, cx);
             cx.new(|cx| AboutView::new(window, cx))
         },
     );
