@@ -48,7 +48,7 @@ impl Global for Desktop {}
 
 pub(crate) fn initialize(cx: &mut App) -> Receiver<DesktopEvent> {
     #[cfg(target_os = "macos")]
-    macos::set_application_icon();
+    macos::set_unbundled_application_icon();
 
     let (sender, receiver) = async_channel::unbounded();
 

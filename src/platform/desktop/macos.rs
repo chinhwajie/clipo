@@ -39,17 +39,24 @@ pub(crate) fn set_dock_icon_hidden(hidden: bool, window: &gpui::Window, cx: &mut
     });
 }
 
-pub(super) fn set_application_icon() {
+pub(super) fn set_unbundled_application_icon() {
     use objc2::MainThreadMarker;
     use objc2_app_kit::{NSApplication, NSImage};
-    use objc2_foundation::NSData;
+    use objc2_foundation::{NSBundle, NSData, NSString};
 
+    // Packaged builds already declare Clipo.icns in Info.plist.
+    if NSBundle::mainBundle()
+        .objectForInfoDictionaryKey(&NSString::from_str("CFBundleIconFile"))
+        .is_some()
+    {
+        return;
+    }
     let Some(main_thread) = MainThreadMarker::new() else {
         return;
     };
     let data = NSData::with_bytes(include_bytes!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/assets/clipo-icon.png"
+        "/assets/clipo-icon-256.png"
     )));
     let Some(icon) = NSImage::initWithData(main_thread.alloc::<NSImage>(), &data) else {
         return;

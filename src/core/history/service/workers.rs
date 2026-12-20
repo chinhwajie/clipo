@@ -1,14 +1,16 @@
 use super::clipboard_worker::capture_loop;
 use super::{Preview, Query, Requests, SharedHistory};
-use crate::core::{
-    history::{
-        Payload,
-        storage::{HistoryReader, HistoryWriter},
+use crate::{
+    core::{
+        history::{
+            Payload,
+            storage::{HistoryReader, HistoryWriter},
+        },
+        settings::file,
     },
-    settings::{MIB, file},
+    platform::image_preview,
 };
-use anyhow::{Result, ensure};
-use image::{ImageFormat, ImageReader, Limits};
+use anyhow::Result;
 use std::{
     path::Path,
     sync::{Arc, mpsc},
@@ -147,29 +149,5 @@ fn thumbnail(payload: &Payload) -> Result<image::RgbaImage> {
     let Payload::Image { source, format, .. } = payload else {
         anyhow::bail!("Not an image")
     };
-    let format = match format.as_str() {
-        "public.png" => ImageFormat::Png,
-        "public.tiff" => ImageFormat::Tiff,
-        "public.jpeg" => ImageFormat::Jpeg,
-        _ => anyhow::bail!("Unknown format"),
-    };
-    let mut reader = ImageReader::open(source.path())?;
-    reader.set_format(format);
-    let mut limits = Limits::default();
-    limits.max_alloc = Some(80 * MIB as u64);
-    limits.max_image_width = Some(16_384);
-    limits.max_image_height = Some(16_384);
-    reader.limits(limits);
-    let decoder = reader.into_decoder()?;
-    ensure!(
-        image::ImageDecoder::total_bytes(&decoder) <= 64 * MIB as u64,
-        "Too many pixels"
-    );
-    let image = image::DynamicImage::from_decoder(decoder)?;
-    let mut pixels = image.thumbnail(384, 384).into_rgba8();
-    // GPUI's native atlas uses BGRA. Keep only the selected thumbnail alive.
-    for pixel in pixels.pixels_mut() {
-        pixel.0.swap(0, 2);
-    }
-    Ok(pixels)
+    image_preview::load(source.path(), format)
 }
