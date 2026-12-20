@@ -3,11 +3,13 @@
 import getpass
 import hashlib
 import http.server
+import io
 import json
 import os
 import pathlib
 import subprocess
 import sys
+import tarfile
 import tempfile
 import threading
 import time
@@ -72,12 +74,28 @@ def verify_version(executable, version, digest):
         raise RuntimeError(f"Expected installed Clipo {version}, found {actual}")
 
 
+def packaged_digest(executable, installer):
+    if WINDOWS:
+        return hashlib.sha256(executable.read_bytes()).hexdigest()
+    archive = subprocess.check_output(("dpkg-deb", "--fsys-tarfile", installer))
+    with tarfile.open(fileobj=io.BytesIO(archive)) as contents:
+        return hashlib.sha256(contents.extractfile("./usr/bin/clipo").read()).hexdigest()
+
+
 def smoke(executable, root, installed_version):
     major, minor, patch = map(int, installed_version.split("."))
     version = f"{major}.{minor}.{patch + 1}"
     server_root = root / "server"
     original = package(executable, root, installed_version)
-    candidate = package(executable, server_root / "download" / f"v{version}", version)
+    replacement = root / executable.name
+    if WINDOWS:
+        replacement.write_bytes(executable.read_bytes() + b"Clipo update candidate")
+    else:
+        identifier = root / "version"
+        identifier.write_text(version, encoding="utf-8")
+        run("objcopy", "--add-section", f".clipo_update_fixture={identifier}",
+            executable, replacement)
+    candidate = package(replacement, server_root / "download" / f"v{version}", version)
     candidate_bytes = candidate.read_bytes()
     release = {
         "tag_name": f"v{version}",
@@ -96,11 +114,10 @@ def smoke(executable, root, installed_version):
         subprocess.run(f'"{original}" /S /D={install_dir}', check=True)
         installed = install_dir / "Clipo.exe"
     else:
-        run("sudo", "apt-get", "install", "-y", "--", original)
+        run("sudo", "apt-get", "install", "--reinstall", "-y", "--", original)
         installed = pathlib.Path("/usr/bin/clipo")
 
-    digest = hashlib.sha256(executable.read_bytes()).hexdigest()
-    verify_version(installed, installed_version, digest)
+    verify_version(installed, installed_version, packaged_digest(executable, original))
     marker = root / "relaunched"
     os.chdir(server_root)
     with http.server.ThreadingHTTPServer(
@@ -136,7 +153,7 @@ def smoke(executable, root, installed_version):
 
     if marker.with_suffix(".installed").read_text() != version:
         raise RuntimeError("Clipo did not report the candidate as installed")
-    verify_version(installed, version, digest)
+    verify_version(installed, version, packaged_digest(replacement, candidate))
     print(f"Verified automatic download, installation and restart from {installed_version} to {version}")
 
 

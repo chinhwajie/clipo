@@ -58,5 +58,7 @@ fn relaunched() {
     updates::remove_previous_executable();
 
     let marker = PathBuf::from(std::env::var_os("CLIPO_UPDATE_TEST_MARKER").unwrap());
-    std::fs::write(marker, std::process::id().to_string()).unwrap();
+    let pending = marker.with_extension("pid");
+    std::fs::write(&pending, std::process::id().to_string()).unwrap();
+    std::fs::rename(pending, marker).unwrap();
 }
