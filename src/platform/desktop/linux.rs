@@ -20,7 +20,7 @@ pub(super) type DockRequest = (bool, Option<async_channel::Sender<Change>>);
 pub(crate) fn window_icon() -> Option<Arc<image::RgbaImage>> {
     static ICON: LazyLock<Option<Arc<image::RgbaImage>>> = LazyLock::new(|| {
         image::load_from_memory_with_format(
-            include_bytes!("../../../assets/clipo-icon-linux.png"),
+            include_bytes!("../../../assets/clipo-icon-256.png"),
             image::ImageFormat::Png,
         )
         .ok()

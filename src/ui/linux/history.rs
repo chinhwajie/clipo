@@ -1,6 +1,7 @@
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
+    time::{Duration, Instant},
 };
 
 use adw::{gdk, glib, gtk, prelude::*};
@@ -12,6 +13,7 @@ use crate::core::{
 };
 
 use super::{edit, toolbar, window};
+use crate::ui::history::geometry::MIN_LIST_WIDTH;
 
 struct Panel {
     window: glib::WeakRef<adw::ApplicationWindow>,
@@ -21,17 +23,27 @@ struct Panel {
     more: gtk::Button,
     status: gtk::Label,
     paned: gtk::Paned,
+    list_pane: adw::Clamp,
     preview: gtk::ScrolledWindow,
     text: gtk::Label,
     picture: gtk::Picture,
     entries: RefCell<Vec<EntrySummary>>,
     current_preview: Cell<Option<EntryId>>,
+    preview_resize: Cell<Option<PreviewResize>>,
     mode: Cell<SearchMode>,
     request: Cell<u64>,
     searching: Cell<bool>,
     copying: Cell<bool>,
     snapshot_key: Cell<Option<(Option<EntryId>, Option<EntryId>, usize)>>,
     issued_query: RefCell<String>,
+}
+
+#[derive(Clone, Copy)]
+struct PreviewResize {
+    visible: bool,
+    list_width: i32,
+    target_width: i32,
+    deadline: Instant,
 }
 
 pub(super) fn show(cx: &mut App) {
@@ -47,18 +59,26 @@ pub(super) fn show(cx: &mut App) {
         initial_width,
         geometry.height as i32,
     );
-    let header = adw::HeaderBar::new();
+    window.set_size_request(MIN_LIST_WIDTH as i32, HistoryGeometry::MIN_HEIGHT as i32);
+    let header = adw::HeaderBar::builder()
+        .show_start_title_buttons(false)
+        .show_end_title_buttons(false)
+        .build();
+    let search_controls = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    search_controls.set_hexpand(true);
     let search = gtk::SearchEntry::builder()
         .placeholder_text("Search history…")
         .hexpand(true)
         .build();
-    header.set_title_widget(Some(&search));
+    search.set_width_chars(1);
+    search_controls.append(&search);
     let toggle = gtk::ToggleButton::builder()
         .icon_name("view-dual-symbolic")
         .tooltip_text("Show preview")
         .active(settings.show_history_preview)
         .build();
-    header.pack_end(&toggle);
+    search_controls.append(&toggle);
+    header.set_title_widget(Some(&search_controls));
     let list = gtk::ListBox::builder()
         .selection_mode(gtk::SelectionMode::Single)
         .build();
@@ -67,7 +87,7 @@ pub(super) fn show(cx: &mut App) {
         .child(&list)
         .vexpand(true)
         .hscrollbar_policy(gtk::PolicyType::Never)
-        .min_content_width(176)
+        .min_content_width(MIN_LIST_WIDTH as i32)
         .build();
     let left = gtk::Box::new(gtk::Orientation::Vertical, 0);
     left.append(&list_scroll);
@@ -87,11 +107,11 @@ pub(super) fn show(cx: &mut App) {
         .can_shrink(true)
         .visible(false)
         .build();
-    let preview_content = gtk::Box::new(gtk::Orientation::Vertical, 12);
-    preview_content.set_margin_top(16);
-    preview_content.set_margin_bottom(16);
-    preview_content.set_margin_start(16);
-    preview_content.set_margin_end(16);
+    let preview_content = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    preview_content.set_margin_top(8);
+    preview_content.set_margin_bottom(8);
+    preview_content.set_margin_start(10);
+    preview_content.set_margin_end(10);
     preview_content.append(&text);
     preview_content.append(&picture);
     let preview = gtk::ScrolledWindow::builder()
@@ -100,9 +120,14 @@ pub(super) fn show(cx: &mut App) {
         .visible(settings.show_history_preview)
         .build();
     let width = super::super::history::geometry::popup_width(geometry, false).as_f32() as i32;
+    let list_pane = adw::Clamp::builder()
+        .maximum_size(i32::MAX)
+        .tightening_threshold(i32::MAX)
+        .child(&left)
+        .build();
     let paned = gtk::Paned::builder()
         .orientation(gtk::Orientation::Horizontal)
-        .start_child(&left)
+        .start_child(&list_pane)
         .end_child(&preview)
         .position(width)
         .build();
@@ -118,11 +143,13 @@ pub(super) fn show(cx: &mut App) {
         more,
         status,
         paned,
+        list_pane,
         preview,
         text,
         picture,
         entries: RefCell::new(Vec::new()),
         current_preview: Cell::new(None),
+        preview_resize: Cell::new(None),
         mode: Cell::new(settings.search_mode),
         request: Cell::new(0),
         searching: Cell::new(false),
@@ -203,8 +230,11 @@ pub(super) fn show(cx: &mut App) {
     let ctx = cx.to_async();
     let view = Rc::downgrade(&state);
     toggle.connect_toggled(move |toggle| {
-        if let Some(state) = view.upgrade() {
-            let show = toggle.is_active();
+        let show = toggle.is_active();
+        if let Some(state) = view
+            .upgrade()
+            .filter(|state| state.preview_target() != show)
+        {
             let geometry = state.geometry();
             edit(&ctx, |settings| {
                 if show != settings.show_history_preview {
@@ -225,27 +255,19 @@ pub(super) fn show(cx: &mut App) {
         };
         let settings = cx.global::<Settings>();
         let show = settings.show_history_preview;
-        if state.preview.is_visible() != show {
-            state.preview.set_visible(show);
-            // Synchronize the toggle outside this GPUI observer, where its
-            // signal may call back into the application.
-            let geometry = settings.history_geometry;
+        if state.preview_target() != show {
+            state.resize_preview(show, settings.history_geometry);
+            // The toggle's GTK signal can call into GPUI. Sync it outside the
+            // settings observer and ignore stale callbacks after later clicks.
+            let view = Rc::downgrade(&state);
             let toggle = toggle.downgrade();
-            let window = state.window.clone();
-            let height = state
-                .window
-                .upgrade()
-                .map_or(geometry.height as i32, |window| window.height());
             glib::idle_add_local_once(move || {
-                if let (Some(window), Some(toggle)) = (window.upgrade(), toggle.upgrade()) {
+                if let (Some(state), Some(toggle)) = (view.upgrade(), toggle.upgrade())
+                    && state.preview_target() == show
+                {
                     toggle.set_active(show);
-                    let width = super::super::history::geometry::popup_width(geometry, show)
-                        .as_f32() as i32;
-                    window.set_default_size(width, height);
                 }
             });
-            state.current_preview.set(None);
-            state.show_preview(state.list.selected_row().as_ref());
         }
         if state.mode.replace(settings.search_mode) != settings.search_mode {
             state.refresh();
@@ -374,12 +396,20 @@ impl Panel {
                 EntryKind::Files => "folder-symbolic",
                 EntryKind::Image => "image-x-generic-symbolic",
             };
-            let row = adw::ActionRow::builder()
-                .title(glib::markup_escape_text(entry.row_preview.as_ref()))
-                .title_lines(1)
-                .activatable(true)
-                .build();
-            row.add_prefix(&gtk::Image::from_icon_name(icon));
+            let row = gtk::ListBoxRow::new();
+            let content = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+            content.set_size_request(-1, 25);
+            content.append(&gtk::Image::from_icon_name(icon));
+            content.append(
+                &gtk::Label::builder()
+                    .label(entry.row_preview.as_ref())
+                    .xalign(0.)
+                    .single_line_mode(true)
+                    .ellipsize(gtk::pango::EllipsizeMode::End)
+                    .hexpand(true)
+                    .build(),
+            );
+            row.set_child(Some(&content));
             self.entries.borrow_mut().push(entry);
             self.list.append(&row);
         }
@@ -411,6 +441,93 @@ impl Panel {
             .cloned()
     }
 
+    fn preview_target(&self) -> bool {
+        self.preview_resize
+            .get()
+            .map_or_else(|| self.preview.is_visible(), |resize| resize.visible)
+    }
+
+    fn resize_preview(self: &Rc<Self>, visible: bool, geometry: HistoryGeometry) {
+        let Some(window) = self.window.upgrade() else {
+            return;
+        };
+        let previous = self.preview_resize.get();
+        let list_width = previous.map_or_else(
+            || {
+                let allocated = self.list_pane.width();
+                if allocated > 0 {
+                    allocated
+                } else {
+                    super::super::history::geometry::popup_width(geometry, false).as_f32() as i32
+                }
+            },
+            |resize| resize.list_width,
+        );
+        let target_width = if visible {
+            geometry.width as i32
+        } else {
+            list_width
+        };
+        self.preview_resize.set(Some(PreviewResize {
+            visible,
+            list_width,
+            target_width,
+            deadline: Instant::now() + Duration::from_millis(300),
+        }));
+
+        // Freeze the list while the compositor negotiates the new width.
+        // Hide the preview before shrinking, and reveal it only after growing.
+        window.add_css_class("resizing-preview");
+        self.list_pane.set_maximum_size(list_width);
+        self.list_pane.set_tightening_threshold(list_width);
+        self.list_pane.set_width_request(list_width);
+        self.list_pane.set_halign(gtk::Align::Start);
+        if !visible {
+            self.preview.set_visible(false);
+        }
+        let height = window.height();
+        window.set_default_size(
+            target_width,
+            if height > 0 {
+                height
+            } else {
+                geometry.height as i32
+            },
+        );
+
+        if visible && !self.preview.is_visible() {
+            self.current_preview.set(None);
+            self.show_preview(self.list.selected_row().as_ref());
+        }
+
+        if previous.is_none() {
+            let view = Rc::downgrade(self);
+            window.add_tick_callback(move |window, _| {
+                let Some(view) = view.upgrade() else {
+                    return glib::ControlFlow::Break;
+                };
+                let Some(resize) = view.preview_resize.get() else {
+                    return glib::ControlFlow::Break;
+                };
+                if window.width() != resize.target_width && Instant::now() < resize.deadline {
+                    return glib::ControlFlow::Continue;
+                }
+
+                if resize.visible {
+                    view.paned.set_position(resize.list_width);
+                    view.preview.set_visible(true);
+                }
+                view.list_pane.set_width_request(-1);
+                view.list_pane.set_halign(gtk::Align::Fill);
+                view.list_pane.set_maximum_size(i32::MAX);
+                view.list_pane.set_tightening_threshold(i32::MAX);
+                window.remove_css_class("resizing-preview");
+                view.preview_resize.set(None);
+                glib::ControlFlow::Break
+            });
+        }
+    }
+
     fn show_preview(self: &Rc<Self>, row: Option<&gtk::ListBoxRow>) {
         let entry = self.entry(row);
         let id = entry.as_ref().map(|entry| entry.id);
@@ -424,7 +541,7 @@ impl Panel {
             return;
         };
         self.text.set_label(&entry.preview);
-        if entry.kind != EntryKind::Image || !self.preview.is_visible() {
+        if entry.kind != EntryKind::Image || !self.preview_target() {
             return;
         }
         let result = self.history.thumbnail(entry.id);
@@ -497,6 +614,9 @@ pub(super) struct Geometry {
 
 impl Geometry {
     pub(super) fn from_window(window: &gtk::Window, pane: &gtk::Paned) -> Option<Self> {
+        if window.has_css_class("resizing-preview") {
+            return None;
+        }
         let (width, height) = (window.width(), window.height());
         (width > 0 && height > 0).then(|| Self {
             width,

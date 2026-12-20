@@ -1,0 +1,32 @@
+#history headerbar {
+  min-height: 38px;
+  padding: 0 8px;
+}
+
+#history headerbar entry,
+#history headerbar button {
+  min-height: 26px;
+  padding: 0 6px;
+}
+
+#history list.navigation-sidebar {
+  padding: 2px 4px;
+}
+
+#history list.navigation-sidebar > row {
+  min-height: 0;
+  margin: 0;
+  padding: 0 6px;
+}
+
+#settings list.navigation-sidebar > row {
+  min-height: 0;
+  padding-top: 2px;
+  padding-bottom: 2px;
+}
+
+#settings preferencespage row > box.header {
+  min-height: 36px;
+  padding-top: 4px;
+  padding-bottom: 4px;
+}

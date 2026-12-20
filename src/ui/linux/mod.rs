@@ -24,6 +24,15 @@ impl Global for Desktop {}
 
 pub(super) fn initialize(cx: &mut App) -> anyhow::Result<()> {
     adw::init()?;
+    if let Some(display) = gdk::Display::default() {
+        let styles = gtk::CssProvider::new();
+        styles.load_from_data(include_str!("compact.css"));
+        gtk::style_context_add_provider_for_display(
+            &display,
+            &styles,
+            gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+        );
+    }
     let app = adw::Application::builder()
         .application_id(APP_ID)
         .flags(gio::ApplicationFlags::NON_UNIQUE)
@@ -95,43 +104,52 @@ pub(super) fn show_about(cx: &mut App) {
         window.present();
         return;
     }
-    let window = window(cx, "about", "About Clipo", 420, 280);
+    let window = window(cx, "about", "About Clipo", 362, 208);
     window.set_resizable(false);
-    let body = gtk::Box::new(gtk::Orientation::Vertical, 12);
-    body.set_margin_top(20);
-    body.set_margin_bottom(24);
-    body.set_margin_start(24);
-    body.set_margin_end(24);
-    body.set_halign(gtk::Align::Center);
-    let icon = gtk::gdk_pixbuf::Pixbuf::from_read(std::io::Cursor::new(include_bytes!(
-        "../../../assets/clipo-icon-linux.png"
-    )))
-    .map_or_else(
-        |_| gtk::Image::from_icon_name(APP_ID),
-        |icon| {
-            let icon = icon
-                .scale_simple(64, 64, gtk::gdk_pixbuf::InterpType::Bilinear)
-                .unwrap_or(icon);
-            let texture = gdk::Texture::for_pixbuf(&icon);
-            gtk::Image::from_paintable(Some(&texture))
-        },
-    );
-    icon.set_pixel_size(64);
-    body.append(&icon);
-    let title = gtk::Label::new(Some("Clipo"));
-    title.add_css_class("title-1");
-    body.append(&title);
-    body.append(&gtk::Label::new(Some(concat!(
-        "Version ",
-        env!("CARGO_PKG_VERSION")
-    ))));
-    body.append(&update_controls(cx));
-    body.append(&gtk::LinkButton::with_label(
+    let body = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    body.set_margin_top(12);
+    body.set_margin_bottom(12);
+    body.set_margin_start(12);
+    body.set_margin_end(12);
+    body.set_valign(gtk::Align::Center);
+
+    let identity = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+    identity.set_halign(gtk::Align::Center);
+    identity.append(&application_icon(48));
+    let labels = gtk::Box::new(gtk::Orientation::Vertical, 2);
+    labels.set_valign(gtk::Align::Center);
+    let title = gtk::Label::builder().label("Clipo").xalign(0.).build();
+    title.add_css_class("title-3");
+    labels.append(&title);
+    let version = gtk::Label::builder()
+        .label(concat!("Version ", env!("CARGO_PKG_VERSION")))
+        .xalign(0.)
+        .build();
+    version.add_css_class("dim-label");
+    labels.append(&version);
+    identity.append(&labels);
+    body.append(&identity);
+    let releases = gtk::LinkButton::with_label(
         "https://github.com/chinhwajie/clipo/releases",
         "GitHub Releases",
-    ));
+    );
+    body.append(&update_controls(cx, Some(&releases)));
     toolbar(&window, &adw::HeaderBar::new(), &body);
     window.present();
+}
+
+fn application_icon(size: i32) -> gtk::Image {
+    let icon = gtk::gdk_pixbuf::Pixbuf::from_read(std::io::Cursor::new(include_bytes!(
+        "../../../assets/clipo-icon-256.png"
+    )))
+    .ok()
+    .and_then(|icon| icon.scale_simple(size, size, gtk::gdk_pixbuf::InterpType::Bilinear));
+    let icon = icon.map_or_else(
+        || gtk::Image::from_icon_name(APP_ID),
+        |icon| gtk::Image::from_paintable(Some(&gdk::Texture::for_pixbuf(&icon))),
+    );
+    icon.set_pixel_size(size);
+    icon
 }
 
 pub(super) fn save_history_geometry(cx: &mut App) {
@@ -228,8 +246,8 @@ fn toolbar(
     window.set_content(Some(&root));
 }
 
-fn update_controls(cx: &mut App) -> gtk::Box {
-    let controls = gtk::Box::new(gtk::Orientation::Vertical, 8);
+fn update_controls(cx: &mut App, link: Option<&gtk::LinkButton>) -> gtk::Box {
+    let controls = gtk::Box::new(gtk::Orientation::Vertical, 6);
     let status = gtk::Label::new(None);
     status.set_wrap(true);
     controls.append(&status);
@@ -240,6 +258,9 @@ fn update_controls(cx: &mut App) -> gtk::Box {
     action.add_css_class("suggested-action");
     buttons.append(&check);
     buttons.append(&action);
+    if let Some(link) = link {
+        buttons.append(link);
+    }
     controls.append(&buttons);
 
     let app = cx.to_async();
@@ -252,21 +273,40 @@ fn update_controls(cx: &mut App) -> gtk::Box {
             }
         })
     });
-    let update = |status: &gtk::Label, check: &gtk::Button, action: &gtk::Button, cx: &App| {
+    let update = |status: &gtk::Label,
+                  check: &gtk::Button,
+                  action: &gtk::Button,
+                  link: Option<&gtk::LinkButton>,
+                  cx: &App| {
         let state = cx.global::<UpdateStatus>();
         status.set_label(&state.description());
         check.set_sensitive(state.can_check());
         let label = state.action().map(|(label, _)| label);
         action.set_visible(label.is_some());
         action.set_label(label.unwrap_or_default());
+        if let Some(link) = link {
+            let compact = label.is_some();
+            check.set_label(if compact {
+                "Check"
+            } else {
+                "Check for Updates"
+            });
+            link.set_label(if compact {
+                "Releases"
+            } else {
+                "GitHub Releases"
+            });
+        }
     };
-    update(&status, &check, &action, cx);
+    update(&status, &check, &action, link, cx);
     let refs = (status.downgrade(), check.downgrade(), action.downgrade());
+    let link = link.map(gtk::LinkButton::downgrade);
     let subscription = cx.observe_global::<UpdateStatus>(move |cx| {
         if let (Some(status), Some(check), Some(action)) =
             (refs.0.upgrade(), refs.1.upgrade(), refs.2.upgrade())
         {
-            update(&status, &check, &action, cx);
+            let link = link.as_ref().and_then(glib::WeakRef::upgrade);
+            update(&status, &check, &action, link.as_ref(), cx);
         }
     });
     controls.connect_destroy(move |_| {

@@ -12,13 +12,18 @@ use crate::{
     platform::desktop::{gtk_taskbar_icon, taskbar_icon},
 };
 
-use super::{edit, shortcuts, toolbar, update_controls, window};
+use super::{application_icon, edit, shortcuts, toolbar, update_controls, window};
 
 pub(super) fn show(cx: &mut App) {
-    let window = window(cx, "settings", "Clipo Settings", 720, 540);
+    let window = window(cx, "settings", "Clipo Settings", 730, 456);
+    window.set_size_request(630, 354);
     let settings = cx.global::<Settings>().clone();
     let app = cx.to_async();
-    let stack = adw::ViewStack::new();
+    let stack = gtk::Stack::builder()
+        .hexpand(true)
+        .vexpand(true)
+        .vhomogeneous(false)
+        .build();
     let general = adw::PreferencesPage::new();
     let behavior = adw::PreferencesGroup::new();
     general.add(&behavior);
@@ -82,12 +87,7 @@ pub(super) fn show(cx: &mut App) {
         |s, selected| s.search_mode = [SearchMode::Contains, SearchMode::StartsWith][selected],
     ));
     add_shortcut(&window, &behavior, &settings, &app);
-    stack.add_titled_with_icon(
-        &general,
-        Some("general"),
-        "General",
-        "preferences-system-symbolic",
-    );
+    stack.add_titled(&general, Some("general"), "General");
 
     let capture = adw::PreferencesPage::new();
     let types = adw::PreferencesGroup::new();
@@ -113,7 +113,7 @@ pub(super) fn show(cx: &mut App) {
         |s, enabled| s.save_files = enabled,
     ));
     capture.add(&types);
-    stack.add_titled_with_icon(&capture, Some("capture"), "Capture", "edit-paste-symbolic");
+    stack.add_titled(&capture, Some("capture"), "Capture");
 
     let storage = adw::PreferencesPage::new();
     let limits = adw::PreferencesGroup::builder()
@@ -163,12 +163,7 @@ pub(super) fn show(cx: &mut App) {
         |s, value| s.max_entries = value,
     ));
     storage.add(&limits);
-    stack.add_titled_with_icon(
-        &storage,
-        Some("storage"),
-        "Storage",
-        "drive-harddisk-symbolic",
-    );
+    stack.add_titled(&storage, Some("storage"), "Storage");
 
     let updates = adw::PreferencesPage::new();
     let checks = adw::PreferencesGroup::new();
@@ -179,19 +174,59 @@ pub(super) fn show(cx: &mut App) {
         &app,
         |s, enabled| s.auto_check_updates = enabled,
     ));
-    checks.add(&update_controls(cx));
+    checks.add(&update_controls(cx, None));
     updates.add(&checks);
-    stack.add_titled_with_icon(
-        &updates,
-        Some("updates"),
-        "Updates",
-        "software-update-available-symbolic",
-    );
+    stack.add_titled(&updates, Some("updates"), "Updates");
 
-    let header = adw::HeaderBar::new();
-    let switcher = adw::ViewSwitcher::builder().stack(&stack).build();
-    header.set_title_widget(Some(&switcher));
-    toolbar(&window, &header, &stack);
+    let navigation = gtk::ListBox::new();
+    navigation.add_css_class("navigation-sidebar");
+    navigation.set_selection_mode(gtk::SelectionMode::Single);
+    navigation.set_size_request(148, -1);
+    let pages = [
+        ("general", "General", "preferences-system-symbolic"),
+        ("capture", "Capture", "edit-paste-symbolic"),
+        ("storage", "Storage", "drive-harddisk-symbolic"),
+        ("updates", "Updates", "software-update-available-symbolic"),
+    ];
+    for (_, title, icon) in pages {
+        let item = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        item.set_size_request(-1, 28);
+        item.append(&gtk::Image::from_icon_name(icon));
+        item.append(&gtk::Label::new(Some(title)));
+        navigation.append(&item);
+    }
+    navigation.select_row(navigation.row_at_index(0).as_ref());
+    let heading = gtk::Label::builder().label("General").xalign(0.).build();
+    heading.add_css_class("title-2");
+    heading.set_margin_top(16);
+    heading.set_margin_start(36);
+    let active = stack.clone();
+    let section = heading.clone();
+    navigation.connect_row_selected(move |_, row| {
+        if let Some((page, title, _)) = row.and_then(|row| pages.get(row.index() as usize)) {
+            active.set_visible_child_name(page);
+            section.set_label(title);
+        }
+    });
+
+    let sidebar = gtk::Box::new(gtk::Orientation::Vertical, 4);
+    let brand = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    brand.set_margin_top(12);
+    brand.set_margin_bottom(6);
+    brand.set_margin_start(12);
+    brand.append(&application_icon(24));
+    brand.append(&gtk::Label::new(Some("Clipo")));
+    sidebar.append(&brand);
+    sidebar.append(&navigation);
+
+    let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    content.append(&heading);
+    content.append(&stack);
+    let layout = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    layout.append(&sidebar);
+    layout.append(&gtk::Separator::new(gtk::Orientation::Vertical));
+    layout.append(&content);
+    toolbar(&window, &adw::HeaderBar::new(), &layout);
     window.present();
 }
 
