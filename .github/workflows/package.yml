@@ -2,9 +2,21 @@ name: Package Clipo
 
 on:
   workflow_dispatch:
+    inputs:
+      warm_cache_only:
+        description: Build release dependencies on main without packaging
+        type: boolean
+        default: false
   push:
+    branches:
+      - main
     tags:
       - 'v*'
+    paths:
+      - Cargo.toml
+      - Cargo.lock
+      - .github/workflows/package.yml
+      - packaging/linux/install-build-deps.sh
 
 permissions:
   contents: read
@@ -16,6 +28,8 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
+  RUSTUP_TOOLCHAIN: stable
+  PACKAGE_ARTIFACTS: ${{ github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && !inputs.warm_cache_only) }}
 
 jobs:
   metadata:
@@ -37,7 +51,7 @@ jobs:
               version = tomllib.load(manifest)["package"]["version"]
           if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
               raise SystemExit("Packaging expects a numeric major.minor.patch version")
-          if os.environ["GITHUB_EVENT_NAME"] == "push" and os.environ["GITHUB_REF_NAME"] != f"v{version}":
+          if os.environ["GITHUB_REF_TYPE"] == "tag" and os.environ["GITHUB_REF_NAME"] != f"v{version}":
               raise SystemExit(f"Release tag must match Cargo.toml: v{version}")
           with open(os.environ["GITHUB_OUTPUT"], "a") as output:
               print(f"version={version}", file=output)
@@ -46,7 +60,7 @@ jobs:
   macos:
     needs: metadata
     runs-on: macos-15
-    timeout-minutes: 60
+    timeout-minutes: ${{ (github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && !inputs.warm_cache_only)) && 5 || 25 }}
     env:
       MACOSX_DEPLOYMENT_TARGET: '13.0'
       PACKAGE_VERSION: ${{ needs.metadata.outputs.version }}
@@ -54,10 +68,18 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - run: rustup update stable && rustup target add --toolchain stable aarch64-apple-darwin
+      - run: rustup target add --toolchain stable aarch64-apple-darwin
+      - name: Restore Rust build cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: release-aarch64-apple-darwin
+          cache-bin: false
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo +stable build --locked --release --target aarch64-apple-darwin
-      - run: bash packaging/macos/package.sh target/aarch64-apple-darwin/release/clipo dist "$PACKAGE_VERSION"
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+      - if: env.PACKAGE_ARTIFACTS == 'true'
+        run: bash packaging/macos/package.sh target/aarch64-apple-darwin/release/clipo dist "$PACKAGE_VERSION"
+      - if: env.PACKAGE_ARTIFACTS == 'true'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: clipo-macos-arm64
           path: dist/*.dmg
@@ -68,7 +90,7 @@ jobs:
   windows:
     needs: metadata
     runs-on: windows-2025
-    timeout-minutes: 60
+    timeout-minutes: ${{ (github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && !inputs.warm_cache_only)) && 5 || 25 }}
     env:
       PACKAGE_VERSION: ${{ needs.metadata.outputs.version }}
       RUSTFLAGS: -C target-feature=+crt-static
@@ -76,9 +98,16 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - run: rustup update stable; if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - run: rustup target add --toolchain stable x86_64-pc-windows-msvc
+      - name: Restore Rust build cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: release-x86_64-pc-windows-msvc
+          cache-bin: false
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo +stable build --locked --release --target x86_64-pc-windows-msvc
       - name: Build and smoke-test the installer
+        if: env.PACKAGE_ARTIFACTS == 'true'
         shell: pwsh
         run: |
           $compiler = Join-Path ${env:ProgramFiles(x86)} 'NSIS\makensis.exe'
@@ -99,8 +128,10 @@ jobs:
             throw 'Installed executable does not match the amd64 build'
           }
       - name: Verify in-app update and restart
+        if: env.PACKAGE_ARTIFACTS == 'true'
         run: python packaging/update-smoke.py
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+      - if: env.PACKAGE_ARTIFACTS == 'true'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: clipo-windows-amd64
           path: dist/*.exe
@@ -111,27 +142,55 @@ jobs:
   linux:
     needs: metadata
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: ${{ (github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && !inputs.warm_cache_only)) && 5 || 25 }}
     env:
       PACKAGE_VERSION: ${{ needs.metadata.outputs.version }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - run: sudo bash packaging/linux/install-build-deps.sh
-      - run: rustup update stable && rustup target add --toolchain stable x86_64-unknown-linux-gnu
+      - name: Identify the Ubuntu runner image
+        id: ubuntu-image
+        run: printf 'version=%s\n' "${ImageVersion:-}" >> "$GITHUB_OUTPUT"
+      - name: Restore Linux package downloads
+        id: apt-cache
+        if: steps.ubuntu-image.outputs.version != ''
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ runner.temp }}/clipo-linux-debs
+          key: linux-debs-${{ steps.ubuntu-image.outputs.version }}-${{ hashFiles('packaging/linux/install-build-deps.sh') }}
+      - name: Install Linux build dependencies
+        run: >
+          sudo env CLIPO_APT_CACHE_DIR="$RUNNER_TEMP/clipo-linux-debs"
+          CLIPO_PACKAGE_ARTIFACTS="$PACKAGE_ARTIFACTS"
+          GITHUB_ACTIONS=true bash packaging/linux/install-build-deps.sh pkexec polkitd
+      - name: Save Linux package downloads from main
+        if: github.ref == 'refs/heads/main' && steps.ubuntu-image.outputs.version != '' && steps.apt-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ runner.temp }}/clipo-linux-debs
+          key: ${{ steps.apt-cache.outputs.cache-primary-key }}
+      - run: rustup target add --toolchain stable x86_64-unknown-linux-gnu
+      - name: Restore Rust build cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: release-x86_64-unknown-linux-gnu-${{ steps.ubuntu-image.outputs.version }}
+          cache-bin: false
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo +stable build --locked --release --target x86_64-unknown-linux-gnu
-      - run: bash packaging/linux/package.sh target/x86_64-unknown-linux-gnu/release/clipo dist "$PACKAGE_VERSION"
+      - if: env.PACKAGE_ARTIFACTS == 'true'
+        run: bash packaging/linux/package.sh target/x86_64-unknown-linux-gnu/release/clipo dist "$PACKAGE_VERSION"
       - name: Install the package
+        if: env.PACKAGE_ARTIFACTS == 'true'
         run: |
           sudo apt-get install -y --no-install-recommends "./dist/clipo_${PACKAGE_VERSION}_amd64.deb"
           test -x /usr/bin/clipo
           test "$(dpkg-query -W -f='${Architecture}' clipo)" = amd64
       - name: Verify in-app update and restart
-        run: |
-          sudo apt-get install -y --no-install-recommends pkexec polkitd
-          python3 packaging/update-smoke.py
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: env.PACKAGE_ARTIFACTS == 'true'
+        run: python3 packaging/update-smoke.py
+      - if: env.PACKAGE_ARTIFACTS == 'true'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: clipo-linux-amd64
           path: dist/*.deb
