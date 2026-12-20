@@ -5,10 +5,11 @@ use gpui::{Action, Bounds, Pixels, Window, WindowAppearance};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use windows::{
     Win32::{
-        Foundation::{COLORREF, HWND, LPARAM, LRESULT, WPARAM},
+        Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM},
         Graphics::Gdi::{
-            CreateSolidBrush, DEFAULT_GUI_FONT, DeleteObject, GetStockObject, HBRUSH, HDC,
-            InvalidateRect, SetBkColor, SetTextColor,
+            COLOR_WINDOW, CreateSolidBrush, DEFAULT_GUI_FONT, DeleteObject, FillRect,
+            GetStockObject, GetSysColorBrush, HBRUSH, HDC, RDW_ERASE, RDW_INVALIDATE,
+            RDW_UPDATENOW, RedrawWindow, SetBkColor, SetTextColor,
         },
         UI::{
             Controls::{EM_SETCUEBANNER, EM_SETMARGINS},
@@ -20,10 +21,11 @@ use windows::{
             Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
             WindowsAndMessaging::{
                 CreateWindowExW, DestroyWindow, EC_LEFTMARGIN, EC_RIGHTMARGIN, EN_CHANGE,
-                ES_AUTOHSCROLL, GetWindowTextLengthW, GetWindowTextW, SWP_NOACTIVATE, SWP_NOZORDER,
-                SendMessageW, SetWindowPos, SetWindowTextW, WINDOW_EX_STYLE, WM_CHAR, WM_COMMAND,
-                WM_CTLCOLOREDIT, WM_IME_ENDCOMPOSITION, WM_IME_STARTCOMPOSITION, WM_KEYDOWN,
-                WM_NCDESTROY, WM_SETFONT, WS_BORDER, WS_CHILD, WS_VISIBLE,
+                ES_AUTOHSCROLL, GetClientRect, GetWindowTextLengthW, GetWindowTextW, LWA_ALPHA,
+                SWP_NOACTIVATE, SWP_NOZORDER, SendMessageW, SetLayeredWindowAttributes,
+                SetWindowPos, SetWindowTextW, WM_CHAR, WM_COMMAND, WM_CTLCOLOREDIT, WM_ERASEBKGND,
+                WM_IME_ENDCOMPOSITION, WM_IME_STARTCOMPOSITION, WM_KEYDOWN, WM_NCDESTROY,
+                WM_SETFONT, WS_CHILD, WS_EX_LAYERED, WS_VISIBLE,
             },
         },
     },
@@ -70,12 +72,11 @@ impl Control {
         // SAFETY: the handle is GPUI's current window on this UI thread.
         unsafe {
             let edit = CreateWindowExW(
-                WINDOW_EX_STYLE(0),
+                WS_EX_LAYERED,
                 w!("EDIT"),
                 w!(""),
                 WS_CHILD
                     | WS_VISIBLE
-                    | WS_BORDER
                     | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(ES_AUTOHSCROLL as u32),
                 0,
                 0,
@@ -95,6 +96,8 @@ impl Control {
                 dark: Cell::new(false),
             });
             let control = Self { parent, state };
+            // Give the GDI editor its own surface above GPUI's DirectComposition window.
+            SetLayeredWindowAttributes(edit, COLORREF(0), 255, LWA_ALPHA).ok()?;
             let id = control.subclass_id();
             if !SetWindowSubclass(edit, Some(edit_proc), id, id).as_bool()
                 || !SetWindowSubclass(parent, Some(parent_proc), id, id).as_bool()
@@ -126,13 +129,14 @@ impl Control {
         let edit = self.state.edit.get();
         let scale = window.scale_factor();
         let pixel = |points: Pixels| (points.as_f32() * scale).round() as i32;
-        let margin = (6. * scale).round() as isize;
+        let margin = (2. * scale).round() as isize;
         let dark = matches!(
             appearance,
             WindowAppearance::Dark | WindowAppearance::VibrantDark
         );
         // SAFETY: all edit messages and positioning run on the window's UI thread.
         unsafe {
+            self.state.dark.set(dark);
             let _ = SetWindowPos(
                 edit,
                 None,
@@ -148,9 +152,12 @@ impl Control {
                 Some(WPARAM((EC_LEFTMARGIN | EC_RIGHTMARGIN) as usize)),
                 Some(LPARAM(margin | (margin << 16))),
             );
-            if self.state.dark.replace(dark) != dark {
-                let _ = InvalidateRect(Some(edit), None, true);
-            }
+            let _ = RedrawWindow(
+                Some(edit),
+                None,
+                None,
+                RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW,
+            );
         }
     }
 
@@ -196,7 +203,7 @@ impl Drop for Control {
     }
 }
 
-const DARK_BACKGROUND: COLORREF = COLORREF(0x00242424);
+const DARK_BACKGROUND: COLORREF = COLORREF(0x002a2827);
 const DARK_TEXT: COLORREF = COLORREF(0x00efefef);
 
 unsafe extern "system" fn parent_proc(
@@ -243,6 +250,22 @@ unsafe extern "system" fn edit_proc(
     // SAFETY: this callback runs while the owning Control's state is live.
     let state = unsafe { &*(data as *const EditState) };
     match message {
+        WM_ERASEBKGND => {
+            // The layered surface needs a background across the entire client area.
+            unsafe {
+                let brush = if state.dark.get() && !state.dark_brush.is_invalid() {
+                    state.dark_brush
+                } else {
+                    GetSysColorBrush(COLOR_WINDOW)
+                };
+                let mut bounds = RECT::default();
+                if GetClientRect(hwnd, &mut bounds).is_ok()
+                    && FillRect(HDC(wparam.0 as *mut _), &bounds, brush) != 0
+                {
+                    return LRESULT(1);
+                }
+            }
+        }
         WM_KEYDOWN if !state.composing.get() => {
             if let Some(action) = window_action(VIRTUAL_KEY(wparam.0 as u16)) {
                 let _ = state.events.try_send(ControlEvent::Action(action));

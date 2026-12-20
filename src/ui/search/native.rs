@@ -137,7 +137,7 @@ impl Render for SearchField {
 #[cfg(target_os = "windows")]
 impl Render for SearchField {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let row = div().track_focus(&self.focus).w_full().h(px(26.));
+        let row = div().track_focus(&self.focus).flex_1().min_w_0().h(px(14.));
         if self.control.is_none() {
             return row.child("Search unavailable");
         }

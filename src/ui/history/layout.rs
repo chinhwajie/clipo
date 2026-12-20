@@ -14,6 +14,8 @@ use crate::ui::{
 
 use super::geometry::{DIVIDER_WIDTH, panes, split_for_width};
 
+const HISTORY_HEADER_CONTROL_SIZE: f32 = 28.;
+
 struct DividerDrag;
 
 impl Render for DividerDrag {
@@ -48,6 +50,10 @@ impl HistoryPanel {
             (width, px(0.))
         };
         let total = self.results.len();
+        #[cfg(target_os = "windows")]
+        let shortcut_hint = shortcut_hint(colors);
+        #[cfg(not(target_os = "windows"))]
+        let shortcut_hint = "↑ ↓ Navigate  ·  ↵ Copy";
         let entity = cx.entity();
         let list = uniform_list("history", total, move |range, _, cx| {
             let view = entity.read(cx);
@@ -233,7 +239,7 @@ impl HistoryPanel {
                                 .on_click(cx.listener(|view, _, _, cx| view.change_page(true, cx))),
                         )
                     })
-                    .child("↑ ↓ Navigate  ·  ↵ Copy"),
+                    .child(shortcut_hint),
             )
     }
 
@@ -244,34 +250,45 @@ impl HistoryPanel {
 
     #[cfg(any(target_os = "linux", target_os = "windows"))]
     pub(super) fn search_bar(&self, colors: Palette, cx: &mut Context<Self>) -> Div {
-        let row = div()
-            .h(px(26.))
-            .flex_1()
-            .min_w_0()
-            .flex()
-            .items_center()
-            .gap_2();
+        let row = div().flex_1().min_w_0().flex().items_center().gap_2();
         #[cfg(target_os = "linux")]
         let row = row
+            .h(px(26.))
             .px_2()
             .rounded(px(2.))
             .bg(colors.inset)
             .border_1()
             .border_color(colors.border)
             .child(div().flex_none().text_color(colors.muted).child("⌕"));
-        row.child(div().flex_1().min_w_0().child(self.search.clone()))
+        #[cfg(target_os = "windows")]
+        let row = row.h(px(HISTORY_HEADER_CONTROL_SIZE));
+        let field = div().flex_1().min_w_0();
+        #[cfg(target_os = "windows")]
+        let field = field
+            .h_full()
+            .flex()
+            .items_center()
+            .gap(px(5.))
+            .px_2()
+            .rounded(px(4.))
+            .bg(colors.inset)
+            .border_1()
+            .border_color(colors.border)
+            .child(search_icon(colors.muted));
+        row.child(field.child(self.search.clone()))
             .when(!self.results.query().is_empty(), |row| {
-                row.child(
-                    button("clear-query", "Clear", false, colors)
-                        .text_xs()
-                        .py_0()
-                        .on_click(cx.listener(|view, _, window, cx| {
-                            view.search.update(cx, |field, cx| {
-                                field.clear(window, cx);
-                                field.focus(window, cx);
-                            });
-                        })),
-                )
+                let clear = button("clear-query", "Clear", false, colors)
+                    .text_xs()
+                    .py_0()
+                    .on_click(cx.listener(|view, _, window, cx| {
+                        view.search.update(cx, |field, cx| {
+                            field.clear(window, cx);
+                            field.focus(window, cx);
+                        });
+                    }));
+                #[cfg(target_os = "windows")]
+                let clear = clear.h_full().flex().items_center().rounded(px(4.));
+                row.child(clear)
             })
     }
 
@@ -284,7 +301,7 @@ impl HistoryPanel {
             } else {
                 "Show preview"
             })
-            .size(px(28.))
+            .size(px(HISTORY_HEADER_CONTROL_SIZE))
             .flex_none()
             .flex()
             .items_center()
@@ -402,6 +419,72 @@ impl HistoryPanel {
                     .child(div().flex_none().child("Preview")),
             )
     }
+}
+
+#[cfg(target_os = "windows")]
+fn search_icon(color: gpui::Rgba) -> impl IntoElement {
+    gpui::canvas(
+        |_, _, _| (),
+        move |bounds, _, window, _| {
+            let at = |x, y| bounds.origin + gpui::point(px(x), px(y));
+            let mut path = gpui::PathBuilder::stroke(px(1.2));
+            let radius = gpui::point(px(3.5), px(3.5));
+            path.move_to(at(2., 5.5));
+            path.arc_to(radius, px(0.), false, true, at(9., 5.5));
+            path.arc_to(radius, px(0.), false, true, at(2., 5.5));
+            path.close();
+            path.move_to(at(8., 8.));
+            path.line_to(at(11.5, 11.5));
+            if let Ok(path) = path.build() {
+                window.paint_path(path, color);
+            }
+        },
+    )
+    .size(px(13.))
+    .flex_none()
+}
+
+#[cfg(target_os = "windows")]
+fn shortcut_hint(colors: Palette) -> Div {
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(4.))
+        .child("↑ ↓ Navigate  ·")
+        .child(return_icon(colors.muted))
+        .child("Copy")
+}
+
+#[cfg(target_os = "windows")]
+fn return_icon(color: gpui::Rgba) -> impl IntoElement {
+    gpui::canvas(
+        |_, _, _| (),
+        move |bounds, _, window, _| {
+            use gpui::{LineCap, LineJoin, PathBuilder, PathStyle, StrokeOptions, point};
+
+            let at = |x, y| bounds.origin + point(px(x), px(y));
+            let mut path =
+                PathBuilder::stroke(px(1.2)).with_style(PathStyle::Stroke(StrokeOptions {
+                    line_width: 1.2,
+                    line_cap: LineCap::Round,
+                    line_join: LineJoin::Round,
+                    ..Default::default()
+                }));
+            path.move_to(at(10., 2.));
+            path.line_to(at(10., 5.5));
+            path.curve_to(at(8., 7.5), at(10., 7.5));
+            path.line_to(at(2., 7.5));
+            path.move_to(at(4.5, 5.));
+            path.line_to(at(2., 7.5));
+            path.line_to(at(4.5, 10.));
+            if let Ok(path) = path.build() {
+                window.paint_path(path, color);
+            }
+        },
+    )
+    .size(px(12.))
+    .flex_none()
 }
 
 fn preview_icon(visible: bool, color: gpui::Rgba) -> impl IntoElement {
