@@ -1,6 +1,6 @@
 use std::{
     fs::File,
-    io::{Cursor, Read, Write},
+    io::{Cursor, Read},
     path::Path,
 };
 
@@ -9,39 +9,24 @@ use image::{
     codecs::{bmp::BmpDecoder, png::PngEncoder},
 };
 
-use super::{READ_FAILED, TOO_LARGE, WRITE_FAILED};
 use crate::core::{
-    history::{ImageSource, MAX_IMAGE, Payload},
+    history::{MAX_IMAGE, Payload},
     settings::{MIB, Settings},
 };
+use crate::platform::clipboard::payload::{READ_FAILED, TOO_LARGE, WRITE_FAILED, stage_image};
 
 pub(crate) fn stage(
     root: &Path,
     settings: &Settings,
-    mut data: Vec<u8>,
+    data: Vec<u8>,
     png: bool,
 ) -> Result<Payload, &'static str> {
-    if !png {
-        data = to_png(decode_dib(data)?)?;
-    }
-    let bytes = data.len();
-    if bytes > MAX_IMAGE {
-        return Err(TOO_LARGE);
-    }
-    if bytes > settings.storage_mib * MIB {
-        return Err("Image exceeds storage limit.");
-    }
-    let mut file = tempfile::Builder::new()
-        .prefix(".stage-")
-        .tempfile_in(root.join("objects"))
-        .map_err(|_| "Unable to stage image.")?;
-    file.write_all(&data)
-        .map_err(|_| "Unable to stage image.")?;
-    Ok(Payload::Image {
-        format: "public.png".into(),
-        source: ImageSource::Staged(file.into_temp_path()),
-        bytes,
-    })
+    let data = if png {
+        data
+    } else {
+        to_png(decode_dib(data)?)?
+    };
+    stage_image(root, settings, "public.png", &data)
 }
 
 fn decode_dib(data: Vec<u8>) -> Result<DynamicImage, &'static str> {

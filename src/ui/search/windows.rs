@@ -32,7 +32,7 @@ use windows::{
 
 use crate::ui::shortcuts::{CloseWindow, FocusSearch, OpenSettings, Quit};
 
-use super::{SearchCommand, native::ControlEvent};
+use super::{EditorState, HistoryKey, native::ControlEvent};
 
 pub(super) struct Control {
     parent: HWND,
@@ -248,20 +248,16 @@ unsafe extern "system" fn edit_proc(
                 let _ = state.events.try_send(ControlEvent::Action(action));
                 return LRESULT(0);
             }
-            let command = match wparam.0 as u16 {
-                key if key == VK_UP.0 => Some(SearchCommand::Previous),
-                key if key == VK_DOWN.0 => Some(SearchCommand::Next),
-                key if key == VK_RETURN.0 => Some(SearchCommand::Copy),
-                key if key == VK_ESCAPE.0 => Some(SearchCommand::Cancel),
-                key if matches!(VIRTUAL_KEY(key), VK_LEFT | VK_RIGHT) && preview_arrows(hwnd) => {
-                    if key == VK_LEFT.0 {
-                        Some(SearchCommand::HidePreview)
-                    } else {
-                        Some(SearchCommand::ShowPreview)
-                    }
-                }
+            let command = match VIRTUAL_KEY(wparam.0 as u16) {
+                VK_UP => Some(HistoryKey::Up),
+                VK_DOWN => Some(HistoryKey::Down),
+                VK_RETURN => Some(HistoryKey::Enter),
+                VK_ESCAPE => Some(HistoryKey::Escape),
+                VK_LEFT => Some(HistoryKey::Left),
+                VK_RIGHT => Some(HistoryKey::Right),
                 _ => None,
-            };
+            }
+            .and_then(|key| key.command(|| editor_state(hwnd)));
             if let Some(command) = command {
                 let _ = state.events.try_send(ControlEvent::Command(command));
                 return LRESULT(0);
@@ -290,13 +286,15 @@ unsafe extern "system" fn edit_proc(
     unsafe { DefSubclassProc(hwnd, message, wparam, lparam) }
 }
 
-fn preview_arrows(hwnd: HWND) -> bool {
+fn editor_state(hwnd: HWND) -> EditorState {
     // SAFETY: the EDIT handle and keyboard state belong to this UI thread.
     unsafe {
-        GetWindowTextLengthW(hwnd) == 0
-            && [VK_CONTROL, VK_MENU, VK_SHIFT]
+        EditorState {
+            has_text: GetWindowTextLengthW(hwnd) != 0,
+            modified: [VK_CONTROL, VK_MENU, VK_SHIFT]
                 .into_iter()
-                .all(|key| GetKeyState(i32::from(key.0)) >= 0)
+                .any(|key| GetKeyState(i32::from(key.0)) < 0),
+        }
     }
 }
 

@@ -297,10 +297,7 @@ impl HistoryPanel {
                 if visible { colors.text } else { colors.muted },
             ))
             .on_click(cx.listener(|view, _, window, cx| {
-                let visible = !view.show_preview;
-                cx.global_mut::<crate::core::settings::Settings>()
-                    .show_history_preview = visible;
-                view.set_preview(visible, window, cx);
+                view.set_preview_preference(!view.show_preview, window, cx);
                 view.focus_search(window, cx);
             }))
     }

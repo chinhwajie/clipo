@@ -14,7 +14,7 @@ use windows::Win32::{
     },
 };
 
-use super::{beside_caret, beside_pointer};
+use super::choose_placement;
 
 pub(super) type Probe = Bounds<Pixels>;
 
@@ -106,16 +106,9 @@ fn monitor_area(
 pub(super) fn apply(window: &mut Window, pointer: Option<Point<Pixels>>, caret: Option<&Probe>) {
     let logical = window.bounds().size;
     let scale = window.scale_factor();
-    let chosen = caret
-        .and_then(|caret| {
-            let (area, popup) = monitor_area(caret.origin, logical, scale)?;
-            beside_caret(*caret, area, popup)
-        })
-        .or_else(|| {
-            let pointer = pointer?;
-            let (area, popup) = monitor_area(pointer, logical, scale)?;
-            Some(beside_pointer(pointer, area, popup))
-        });
+    let chosen = choose_placement(caret.copied(), pointer, |anchor| {
+        monitor_area(anchor, logical, scale)
+    });
     let (Some(chosen), Ok(handle)) = (chosen, HasWindowHandle::window_handle(window)) else {
         return;
     };

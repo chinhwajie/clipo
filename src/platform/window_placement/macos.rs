@@ -19,7 +19,7 @@ use objc2_app_kit::{
 };
 use objc2_quartz_core::{CAMetalLayer, CATransaction};
 
-use super::{beside_caret, beside_pointer};
+use super::choose_placement;
 
 pub(super) type Probe = Bounds<Pixels>;
 
@@ -168,20 +168,13 @@ pub(super) fn apply(window: &mut Window, pointer: Option<Point<Pixels>>, caret: 
             size(px(frame.size.width as f32), px(frame.size.height as f32)),
         )
     };
-    let area_at = |anchor: Point<Pixels>| {
+    let popup = window.bounds().size;
+    let chosen = choose_placement(caret.copied(), pointer, |anchor| {
         screens
             .iter()
             .find(|screen| convert(screen.frame()).contains(&anchor))
-            .map(|screen| convert(screen.visibleFrame()))
-    };
-
-    let popup = window.bounds().size;
-    let chosen = caret
-        .and_then(|caret| beside_caret(*caret, area_at(caret.origin)?, popup))
-        .or_else(|| {
-            let pointer = pointer?;
-            Some(beside_pointer(pointer, area_at(pointer)?, popup))
-        });
+            .map(|screen| (convert(screen.visibleFrame()), popup))
+    });
     let (Some(chosen), Some(window)) = (chosen, appkit_window(window)) else {
         return;
     };

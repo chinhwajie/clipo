@@ -40,6 +40,24 @@ impl HistoryPlacement {
 }
 
 #[cfg(any(test, target_os = "macos", target_os = "windows"))]
+fn choose_placement(
+    caret: Option<Bounds<Pixels>>,
+    pointer: Option<Point<Pixels>>,
+    screen_at: impl Fn(Point<Pixels>) -> Option<(Bounds<Pixels>, Size<Pixels>)>,
+) -> Option<Bounds<Pixels>> {
+    caret
+        .and_then(|caret| {
+            let (area, popup) = screen_at(caret.origin)?;
+            beside_caret(caret, area, popup)
+        })
+        .or_else(|| {
+            let pointer = pointer?;
+            let (area, popup) = screen_at(pointer)?;
+            Some(beside_pointer(pointer, area, popup))
+        })
+}
+
+#[cfg(any(test, target_os = "macos", target_os = "windows"))]
 fn beside_caret(
     caret: Bounds<Pixels>,
     area: Bounds<Pixels>,
@@ -137,7 +155,12 @@ mod tests {
     fn a_caret_without_room_falls_back_to_a_clamped_pointer() {
         let area = bounds(40., 24., 700., 480.);
         let popup = size(px(640.), px(460.));
-        assert!(beside_caret(bounds(190., 245., 1., 16.), area, popup).is_none());
+        let caret = bounds(190., 245., 1., 16.);
+        let pointer = point(px(60.), px(44.));
+        assert_eq!(
+            choose_placement(Some(caret), Some(pointer), |_| Some((area, popup))),
+            Some(beside_pointer(pointer, area, popup)),
+        );
 
         let small_area = bounds(40., 24., 500., 300.);
         assert_eq!(

@@ -16,7 +16,7 @@ use objc2_foundation::{NSNotification, NSString};
 
 use crate::ui::shortcuts::{CloseWindow, FocusSearch, OpenSettings, QuitShortcut};
 
-use super::{SearchCommand, native::ControlEvent};
+use super::{EditorState, HistoryKey, SearchCommand, native::ControlEvent};
 
 define_class!(
     #[unsafe(super(NSObject))]
@@ -39,7 +39,7 @@ define_class!(
         #[unsafe(method(control:textView:doCommandBySelector:))]
         fn handle_command(&self, _: &NSControl, editor: &NSTextView, selector: Sel) -> bool {
             !editor.hasMarkedText()
-                && history_command(selector).or_else(|| preview_command(editor)).is_some_and(|command| {
+                && editor_command(selector, editor).is_some_and(|command| {
                     self.ivars().try_send(ControlEvent::Command(command)).is_ok()
                 })
         }
@@ -53,35 +53,44 @@ define_class!(
     }
 );
 
-fn preview_command(editor: &NSTextView) -> Option<SearchCommand> {
-    if !editor.string().is_empty() {
+fn editor_command(selector: Sel, editor: &NSTextView) -> Option<SearchCommand> {
+    let (key, modified) = if let Some(key) = history_key(selector) {
+        (key, false)
+    } else {
+        preview_key()?
+    };
+    key.command(|| EditorState {
+        has_text: !editor.string().is_empty(),
+        modified,
+    })
+}
+
+fn preview_key() -> Option<(HistoryKey, bool)> {
+    let event = NSApplication::sharedApplication(MainThreadMarker::new()?).currentEvent()?;
+    if event.r#type() != NSEventType::KeyDown {
         return None;
     }
-    let event = NSApplication::sharedApplication(MainThreadMarker::new()?).currentEvent()?;
+    let key = match event.keyCode() {
+        123 => HistoryKey::Left,
+        124 => HistoryKey::Right,
+        _ => return None,
+    };
     let editing_modifiers = NSEventModifierFlags::Command
         | NSEventModifierFlags::Control
         | NSEventModifierFlags::Option
         | NSEventModifierFlags::Shift;
-    if event.r#type() != NSEventType::KeyDown || event.modifierFlags().intersects(editing_modifiers)
-    {
-        return None;
-    }
-    match event.keyCode() {
-        123 => Some(SearchCommand::HidePreview),
-        124 => Some(SearchCommand::ShowPreview),
-        _ => None,
-    }
+    Some((key, event.modifierFlags().intersects(editing_modifiers)))
 }
 
-fn history_command(selector: Sel) -> Option<SearchCommand> {
+fn history_key(selector: Sel) -> Option<HistoryKey> {
     Some(if selector == sel!(moveUp:) {
-        SearchCommand::Previous
+        HistoryKey::Up
     } else if selector == sel!(moveDown:) {
-        SearchCommand::Next
+        HistoryKey::Down
     } else if selector == sel!(insertNewline:) {
-        SearchCommand::Copy
+        HistoryKey::Enter
     } else if selector == sel!(cancelOperation:) || selector == sel!(complete:) {
-        SearchCommand::Cancel
+        HistoryKey::Escape
     } else {
         return None;
     })

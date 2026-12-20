@@ -19,15 +19,19 @@ use gpui::{App, Global};
 use super::focus::{ApplicationActivationObserver, ExternalApplication};
 use super::{
     global_shortcuts::GlobalShortcuts,
-    tray::{self, StatusMenu, TrayAction},
+    tray::{self, StatusMenu},
 };
 
-pub(crate) enum DesktopEvent {
+pub(crate) enum DesktopCommand {
     OpenHistory,
     OpenSettings,
     OpenAbout,
     CheckForUpdates,
     Quit,
+}
+
+pub(crate) enum DesktopEvent {
+    Command(DesktopCommand),
     ShortcutPressed(u32),
     #[cfg(target_os = "macos")]
     ForegroundChanged(ExternalApplication),
@@ -59,15 +63,8 @@ pub(crate) fn initialize(cx: &mut App) -> Receiver<DesktopEvent> {
             let _ = sender.try_send(DesktopEvent::ForegroundChanged(application));
         })
     };
-    let tray = tray::create(move |action| {
-        let event = match action {
-            TrayAction::OpenHistory => DesktopEvent::OpenHistory,
-            TrayAction::OpenSettings => DesktopEvent::OpenSettings,
-            TrayAction::OpenAbout => DesktopEvent::OpenAbout,
-            TrayAction::CheckForUpdates => DesktopEvent::CheckForUpdates,
-            TrayAction::Quit => DesktopEvent::Quit,
-        };
-        let _ = sender.try_send(event);
+    let tray = tray::create(move |command| {
+        let _ = sender.try_send(DesktopEvent::Command(command));
     });
     cx.set_global(Desktop {
         shortcuts,

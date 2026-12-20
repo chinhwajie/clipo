@@ -288,6 +288,18 @@ impl HistoryPanel {
         }
     }
 
+    fn set_preview_preference(
+        &mut self,
+        visible: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if cx.global::<Settings>().show_history_preview != visible {
+            cx.global_mut::<Settings>().show_history_preview = visible;
+        }
+        self.set_preview(visible, window, cx);
+    }
+
     fn set_preview(&mut self, visible: bool, window: &mut Window, cx: &mut Context<Self>) {
         if self.show_preview != visible {
             let geometry = history_geometry(cx);
@@ -433,14 +445,10 @@ impl HistoryPanel {
         if self.search.read(cx).composing() {
             return;
         }
-        let key = &event.keystroke;
-        let command = SearchCommand::from_key(&key.key).or_else(|| {
-            if !key.modifiers.modified() && self.search.read(cx).query().is_empty() {
-                SearchCommand::preview_from_key(&key.key)
-            } else {
-                None
-            }
-        });
+        let command = SearchCommand::from_keystroke(
+            &event.keystroke,
+            !self.search.read(cx).query().is_empty(),
+        );
         let Some(command) = command else {
             return;
         };
@@ -456,8 +464,8 @@ impl HistoryPanel {
         cx: &mut Context<Self>,
     ) {
         match command {
-            SearchCommand::ShowPreview => self.set_preview(true, window, cx),
-            SearchCommand::HidePreview => self.set_preview(false, window, cx),
+            SearchCommand::ShowPreview => self.set_preview_preference(true, window, cx),
+            SearchCommand::HidePreview => self.set_preview_preference(false, window, cx),
             SearchCommand::Previous | SearchCommand::Next => {
                 self.message = None;
                 let down = matches!(command, SearchCommand::Next);

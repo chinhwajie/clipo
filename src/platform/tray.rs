@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use super::desktop::DesktopCommand;
 use tray_icon::{
     Icon, TrayIcon, TrayIconBuilder,
     menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem},
@@ -10,14 +11,6 @@ const SETTINGS: &str = "clipo.settings";
 const ABOUT: &str = "clipo.about";
 const CHECK_UPDATES: &str = "clipo.check-updates";
 const QUIT: &str = "clipo.quit";
-
-pub(super) enum TrayAction {
-    OpenHistory,
-    OpenSettings,
-    OpenAbout,
-    CheckForUpdates,
-    Quit,
-}
 
 pub(super) struct StatusMenu {
     _tray: TrayIcon,
@@ -34,17 +27,19 @@ impl StatusMenu {
     }
 }
 
-pub(super) fn create(on_action: impl Fn(TrayAction) + Send + Sync + 'static) -> Option<StatusMenu> {
+pub(super) fn create(
+    on_command: impl Fn(DesktopCommand) + Send + Sync + 'static,
+) -> Option<StatusMenu> {
     MenuEvent::set_event_handler(Some(Arc::new(move |event: MenuEvent| {
-        let action = match event.id.0.as_str() {
-            HISTORY => TrayAction::OpenHistory,
-            SETTINGS => TrayAction::OpenSettings,
-            ABOUT => TrayAction::OpenAbout,
-            CHECK_UPDATES => TrayAction::CheckForUpdates,
-            QUIT => TrayAction::Quit,
+        let command = match event.id.0.as_str() {
+            HISTORY => DesktopCommand::OpenHistory,
+            SETTINGS => DesktopCommand::OpenSettings,
+            ABOUT => DesktopCommand::OpenAbout,
+            CHECK_UPDATES => DesktopCommand::CheckForUpdates,
+            QUIT => DesktopCommand::Quit,
             _ => return,
         };
-        on_action(action);
+        on_command(command);
     })));
 
     let menu = Menu::new();

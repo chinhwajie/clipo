@@ -33,14 +33,12 @@ use windows::{
     core::{PCWSTR, w},
 };
 
+use super::payload::{READ_FAILED, TOO_LARGE, WRITE_FAILED, collect_file_urls, existing_file};
 use crate::core::{
-    history::{MAX_FILES, MAX_IMAGE, Payload, file_path},
+    history::{MAX_IMAGE, Payload},
     settings::{MIB, Settings},
 };
 
-const READ_FAILED: &str = "Clipboard data unavailable.";
-const TOO_LARGE: &str = "Copy exceeds capture limit.";
-const WRITE_FAILED: &str = "Could not write to the clipboard.";
 const BUSY: &str = "Clipboard is busy.";
 const TEXT: u32 = CF_UNICODETEXT.0 as u32;
 const FILES: u32 = CF_HDROP.0 as u32;
@@ -207,9 +205,7 @@ impl Board {
             Payload::Files(urls) => {
                 let mut paths = Vec::new();
                 for url in urls {
-                    let path = file_path(url)
-                        .filter(|p| p.exists())
-                        .ok_or("File moved or unavailable.")?;
+                    let path = existing_file(url)?;
                     paths.extend(path.as_os_str().encode_wide());
                     paths.push(0);
                 }
@@ -313,15 +309,8 @@ impl Clipboard {
             let handle = GetClipboardData(FILES).map_err(|_| READ_FAILED)?;
             let drop = HDROP(handle.0);
             let count = DragQueryFileW(drop, u32::MAX, None) as usize;
-            if count == 0 {
-                return Err(READ_FAILED);
-            }
-            if count > MAX_FILES {
-                return Err(TOO_LARGE);
-            }
-            let mut urls = Vec::with_capacity(count);
-            let mut size = 0;
-            for index in 0..count as u32 {
+            collect_file_urls(count, |index| {
+                let index = index as u32;
                 let length = DragQueryFileW(drop, index, None) as usize;
                 if length == 0 || length > 32_767 {
                     return Err(READ_FAILED);
@@ -331,14 +320,10 @@ impl Clipboard {
                     return Err(READ_FAILED);
                 }
                 let path = PathBuf::from(OsString::from_wide(&path[..length]));
-                let url: String = Url::from_file_path(path).map_err(|_| READ_FAILED)?.into();
-                size += url.len();
-                if size > MIB {
-                    return Err(TOO_LARGE);
-                }
-                urls.push(url);
-            }
-            Ok(urls)
+                Url::from_file_path(path)
+                    .map(String::from)
+                    .map_err(|_| READ_FAILED)
+            })
         }
     }
 

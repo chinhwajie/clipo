@@ -8,8 +8,18 @@ mod ui;
 
 use gpui::{App, Menu, MenuItem, QuitMode};
 
-use platform::desktop::{self, DesktopEvent};
+use platform::desktop::{self, DesktopCommand, DesktopEvent};
 use ui::{CheckForUpdates, CloseWindow, FocusSearch, OpenAbout, OpenSettings, Quit};
+
+fn run_desktop_command(command: DesktopCommand, cx: &mut App) {
+    match command {
+        DesktopCommand::OpenHistory => ui::show_history(cx),
+        DesktopCommand::OpenSettings => ui::show_settings(cx),
+        DesktopCommand::OpenAbout => ui::show_about(cx),
+        DesktopCommand::CheckForUpdates => ui::check_for_updates(cx),
+        DesktopCommand::Quit => cx.quit(),
+    }
+}
 
 fn main() {
     let Ok(root) = core::settings::file::data_directory() else {
@@ -36,13 +46,9 @@ fn main() {
         cx.spawn(async move |cx| {
             while let Ok(event) = desktop_events.recv().await {
                 cx.update(|cx| match event {
-                    DesktopEvent::OpenHistory => ui::show_history(cx),
-                    DesktopEvent::OpenSettings => ui::show_settings(cx),
-                    DesktopEvent::OpenAbout => ui::show_about(cx),
-                    DesktopEvent::CheckForUpdates => ui::check_for_updates(cx),
-                    DesktopEvent::Quit => cx.quit(),
+                    DesktopEvent::Command(command) => run_desktop_command(command, cx),
                     DesktopEvent::ShortcutPressed(id) if desktop::matches_shortcut(id, cx) => {
-                        ui::show_history(cx);
+                        run_desktop_command(DesktopCommand::OpenHistory, cx);
                     }
                     DesktopEvent::ShortcutPressed(_) => {}
                     #[cfg(target_os = "macos")]
@@ -53,11 +59,19 @@ fn main() {
             }
         })
         .detach();
-        cx.on_action(|_: &FocusSearch, cx| cx.defer(ui::show_history));
-        cx.on_action(|_: &OpenSettings, cx| cx.defer(ui::show_settings));
-        cx.on_action(|_: &OpenAbout, cx| cx.defer(ui::show_about));
-        cx.on_action(|_: &CheckForUpdates, cx| cx.defer(ui::check_for_updates));
-        cx.on_action(|_: &Quit, cx| cx.quit());
+        cx.on_action(|_: &FocusSearch, cx| {
+            cx.defer(|cx| run_desktop_command(DesktopCommand::OpenHistory, cx))
+        });
+        cx.on_action(|_: &OpenSettings, cx| {
+            cx.defer(|cx| run_desktop_command(DesktopCommand::OpenSettings, cx))
+        });
+        cx.on_action(|_: &OpenAbout, cx| {
+            cx.defer(|cx| run_desktop_command(DesktopCommand::OpenAbout, cx))
+        });
+        cx.on_action(|_: &CheckForUpdates, cx| {
+            cx.defer(|cx| run_desktop_command(DesktopCommand::CheckForUpdates, cx))
+        });
+        cx.on_action(|_: &Quit, cx| run_desktop_command(DesktopCommand::Quit, cx));
         #[cfg(target_os = "macos")]
         cx.on_action(|_: &ui::QuitShortcut, cx| cx.defer(ui::quit_from_shortcut));
 
