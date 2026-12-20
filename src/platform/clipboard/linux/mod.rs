@@ -1,3 +1,4 @@
+mod gnome;
 mod wayland;
 mod x11;
 
@@ -55,6 +56,7 @@ pub(crate) struct Board(Backend);
 enum Backend {
     X11(x11::Board),
     Wayland(wayland::Board),
+    Gnome(gnome::Board),
 }
 
 impl Board {
@@ -62,7 +64,17 @@ impl Board {
         if std::env::var_os("WAYLAND_DISPLAY").is_some()
             || std::env::var_os("WAYLAND_SOCKET").is_some()
         {
-            wayland::Board::open().map(|board| Self(Backend::Wayland(board)))
+            match wayland::Board::open() {
+                Ok(board) => Ok(Self(Backend::Wayland(board))),
+                Err(wayland::NO_DATA_CONTROL) => match gnome::Board::open() {
+                    Ok(board) => Ok(Self(Backend::Gnome(board))),
+                    Err(gnome::EXTENSION_REQUIRED) if !gnome_desktop() => {
+                        Err(wayland::NO_DATA_CONTROL)
+                    }
+                    Err(error) => Err(error),
+                },
+                Err(error) => Err(error),
+            }
         } else {
             x11::Board::open().map(|board| Self(Backend::X11(board)))
         }
@@ -72,6 +84,7 @@ impl Board {
         match &self.0 {
             Backend::X11(board) => board.version(),
             Backend::Wayland(board) => board.version(),
+            Backend::Gnome(board) => board.version(),
         }
     }
 
@@ -84,6 +97,7 @@ impl Board {
         let value = match &self.0 {
             Backend::X11(board) => board.capture(root, settings),
             Backend::Wayland(board) => board.capture(root, settings),
+            Backend::Gnome(board) => board.capture(root, settings),
         };
         if self.version()? != version {
             return Err("Clipboard changed during capture");
@@ -96,8 +110,17 @@ impl Board {
         match &self.0 {
             Backend::X11(board) => board.write(formats),
             Backend::Wayland(board) => board.write(formats),
+            Backend::Gnome(board) => board.write(formats),
         }
     }
+}
+
+fn gnome_desktop() -> bool {
+    std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|value| {
+        value
+            .split(':')
+            .any(|desktop| desktop.eq_ignore_ascii_case("gnome"))
+    })
 }
 
 fn capture_formats(

@@ -16,6 +16,11 @@ install -Dm755 "$binary" "$root/usr/bin/clipo"
 strip --strip-debug "$root/usr/bin/clipo"
 install -Dm644 "$repo/LICENSE" "$root/usr/share/doc/clipo/copyright"
 install -Dm644 "$repo/packaging/linux/app.clipo.desktop" "$root/usr/share/applications/app.clipo.desktop"
+extension="clipo-clipboard@clipo.app"
+for file in metadata.json extension.js; do
+    install -Dm644 "$repo/packaging/linux/gnome-shell/$extension/$file" \
+        "$root/usr/share/gnome-shell/extensions/$extension/$file"
+done
 icons="$root/usr/share/icons/hicolor"
 for size in 32 64 128 256; do
     folder="$icons/${size}x${size}/apps"

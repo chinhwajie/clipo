@@ -2,7 +2,7 @@
 
 Clipo is a lightweight clipboard history app built with Rust and GPUI. It keeps your recent copies within reach so you can find and reuse them from any app.
 
-Clipboard history works on macOS, Windows, and Linux. On Linux it supports X11 and Wayland sessions that advertise `ext-data-control-v1` or `wlr-data-control-unstable-v1`. GNOME on Wayland does not currently provide these protocols, so clipboard history is unavailable in that session.
+Clipboard history works on macOS, Windows, and Linux. On Linux it supports X11, Wayland sessions with a clipboard manager protocol, and GNOME Wayland with the Clipo Clipboard Bridge extension.
 
 ## Features
 
@@ -15,6 +15,8 @@ Clipboard history works on macOS, Windows, and Linux. On Linux it supports X11 a
 ## Usage
 
 Download Clipo from [GitHub Releases](https://github.com/chinhwajie/clipo/releases). Packages are available for Apple Silicon Macs, Windows x64, and Ubuntu 24.04 amd64.
+
+On GNOME Wayland, enable **Clipo Clipboard Bridge** in the Extensions app before launching Clipo. The Linux package includes the extension. If it does not appear after installation, sign out and back in. The bridge exchanges clipboard data with Clipo over a socket restricted to your user session.
 
 1. Launch Clipo and copy something.
 2. Press **⌘ ;** on macOS or **Ctrl + ;** on Windows and Linux X11. You can also choose **Clipboard History** from the menu bar or tray icon. On Wayland, use the tray menu or the in-app shortcut.

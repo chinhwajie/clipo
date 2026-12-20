@@ -1,0 +1,8 @@
+{
+  "uuid": "clipo-clipboard@clipo.app",
+  "name": "Clipo Clipboard Bridge",
+  "description": "Connects Clipo to the system clipboard in a GNOME Wayland session.",
+  "shell-version": ["45", "46", "47", "48", "49", "50", "51"],
+  "url": "https://github.com/chinhwajie/clipo",
+  "version": 1
+}

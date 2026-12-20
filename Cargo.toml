@@ -31,7 +31,7 @@ block2 = "0.6"
 core-foundation = "0.10"
 objc2 = "0.6"
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["NSArray", "NSData", "NSError", "NSString", "NSURL", "NSGeometry", "NSNotification", "NSOperation", "block2"] }
-objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSPasteboard", "NSPasteboardItem", "NSApplication", "NSRunningApplication", "NSWorkspace", "NSButton", "NSCell", "NSControl", "NSResponder", "NSSearchField", "NSText", "NSTextField", "NSTextInputClient", "NSTextView", "NSColor", "NSColorSpace", "NSEvent", "NSImage", "NSScreen", "NSView", "NSWindow", "block2", "objc2-core-foundation", "objc2-quartz-core"] }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSPasteboard", "NSPasteboardItem", "NSApplication", "NSRunningApplication", "NSWorkspace", "NSButton", "NSCell", "NSControl", "NSResponder", "NSSearchField", "NSText", "NSTextField", "NSTextInputClient", "NSTextView", "NSColor", "NSColorSpace", "NSEvent", "NSFont", "NSImage", "NSScreen", "NSView", "NSWindow", "block2", "objc2-core-foundation", "objc2-quartz-core"] }
 gpui_platform = { version = "0.3.0", default-features = false, features = ["font-kit", "runtime_shaders"] }
 objc2-quartz-core = { version = "0.3.2", default-features = false, features = ["CALayer", "CAMetalLayer", "CATransaction"] }
 

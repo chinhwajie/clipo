@@ -40,7 +40,7 @@ impl SearchLineLayout {
             window.paint_quad(fill(
                 Bounds::new(
                     point(self.x_at(selection.start), bounds.top() + px(3.)),
-                    size(px(1.), px(16.)),
+                    size(px(1.), px(14.)),
                 ),
                 color,
             ));
@@ -72,7 +72,8 @@ impl Render for SearchField {
             .w_full()
             .min_w_0()
             .overflow_hidden()
-            .line_height(px(22.))
+            .text_size(px(12.))
+            .line_height(px(20.))
             .cursor(CursorStyle::IBeam)
             .on_key_down(cx.listener(Self::handle_key))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::handle_mouse_down))
@@ -100,7 +101,7 @@ impl Render for SearchField {
                     },
                 )
                 .w_full()
-                .h(px(22.)),
+                .h(px(20.)),
             )
     }
 }

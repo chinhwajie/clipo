@@ -10,7 +10,8 @@ use objc2::{
 };
 use objc2_app_kit::{
     NSApplication, NSControl, NSControlTextEditingDelegate, NSEventModifierFlags, NSEventType,
-    NSSearchField, NSSearchFieldDelegate, NSTextFieldDelegate, NSTextInputClient, NSTextView,
+    NSFont, NSSearchField, NSSearchFieldDelegate, NSTextFieldDelegate, NSTextInputClient,
+    NSTextView,
 };
 use objc2_foundation::{NSNotification, NSString};
 
@@ -126,6 +127,7 @@ impl Control {
     ) -> Option<Self> {
         let main = MainThreadMarker::new()?;
         let field = NSSearchField::new(main);
+        field.setFont(Some(&NSFont::systemFontOfSize(12.)));
         field.setPlaceholderString(Some(&NSString::from_str("Search history…")));
         field.setMaximumRecents(0);
         // SAFETY: the allocated delegate is initialized exactly once.

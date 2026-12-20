@@ -514,10 +514,11 @@ impl Render for HistoryPanel {
             .flex_col()
             .bg(colors.canvas)
             .text_color(colors.text)
-            .text_sm()
+            .text_size(px(13.))
+            .line_height(px(17.))
             .child(
                 div()
-                    .h(px(46.))
+                    .h(px(40.))
                     .px_3()
                     .flex_none()
                     .flex()

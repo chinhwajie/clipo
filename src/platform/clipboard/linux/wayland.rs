@@ -29,6 +29,8 @@ use crate::core::{history::Payload, settings::Settings};
 
 use super::{Formats, OWN_OFFER, READ_FAILED, TOO_LARGE, capture_formats, recognized_offer};
 
+pub(super) const NO_DATA_CONTROL: &str =
+    "This Wayland session does not expose a clipboard manager protocol.";
 const DISCONNECTED: &str = "Could not communicate with the Wayland clipboard.";
 
 pub(super) struct Board(RefCell<Session>);
@@ -87,7 +89,7 @@ impl Board {
             manager.get_data_device(&seat, &handle, ());
             manager.destroy();
         } else {
-            return Err("This Wayland session does not expose a clipboard manager protocol.");
+            return Err(NO_DATA_CONTROL);
         }
         let mut session = Session {
             connection,

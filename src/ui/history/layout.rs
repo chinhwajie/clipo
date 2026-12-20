@@ -62,7 +62,7 @@ impl HistoryPanel {
                     Some(
                         div()
                             .id(("history-row", id.0))
-                            .h(px(29.))
+                            .h(px(25.))
                             .w_full()
                             .min_w_0()
                             .flex()
@@ -90,14 +90,14 @@ impl HistoryPanel {
                             })
                             .child(
                                 div()
-                                    .size(px(19.))
+                                    .size(px(17.))
                                     .flex_none()
                                     .flex()
                                     .items_center()
                                     .justify_center()
                                     .rounded(px(2.))
                                     .bg(colors.inset)
-                                    .text_xs()
+                                    .text_size(px(11.))
                                     .text_color(colors.muted)
                                     .when(thumbnail.is_none(), |cell| cell.child(icon))
                                     .when_some(thumbnail, |cell, img| {
@@ -119,7 +119,7 @@ impl HistoryPanel {
                                 row.child(
                                     div()
                                         .flex_none()
-                                        .text_xs()
+                                        .text_size(px(11.))
                                         .text_color(colors.muted)
                                         .child(size_label(entry.byte_count)),
                                 )
@@ -192,7 +192,7 @@ impl HistoryPanel {
             )
             .child(
                 div()
-                    .h(px(27.))
+                    .h(px(24.))
                     .px_2()
                     .flex_none()
                     .flex()
@@ -200,7 +200,7 @@ impl HistoryPanel {
                     .items_center()
                     .border_t_1()
                     .border_color(colors.border)
-                    .text_xs()
+                    .text_size(px(11.))
                     .text_color(colors.muted)
                     .child(div().min_w_0().truncate().child(if confirming_quit {
                         "Hold ⌘Q to quit…".to_owned()
@@ -245,7 +245,7 @@ impl HistoryPanel {
     #[cfg(any(target_os = "linux", target_os = "windows"))]
     pub(super) fn search_bar(&self, colors: Palette, cx: &mut Context<Self>) -> Div {
         let row = div()
-            .h(px(28.))
+            .h(px(26.))
             .flex_1()
             .min_w_0()
             .flex()
@@ -331,73 +331,76 @@ impl HistoryPanel {
     }
 
     fn preview(&self, width: Pixels, colors: Palette) -> Div {
-        let mut pane = div()
-            .w(width)
-            .flex_none()
-            .min_h_0()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .p_2()
-            .bg(colors.surface)
-            .child(
-                div()
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child("Preview"),
-            );
-
-        if let Some(entry) = self.selected() {
+        let (content, metadata) = if let Some(entry) = self.selected() {
             let (label, _) = kind_display(entry.kind);
-            pane = pane
-                .child(
-                    div()
-                        .id("preview-content")
-                        .flex_1()
-                        .min_h_0()
-                        .overflow_y_scroll()
-                        .overflow_x_hidden()
-                        .line_height(px(19.))
-                        .when_some(self.image.clone(), |pane, image| {
-                            pane.child(
-                                gpui::img(image)
-                                    .w_full()
-                                    .h(px(186.))
-                                    .object_fit(gpui::ObjectFit::Contain),
-                            )
-                        })
-                        .child(SharedString::from(entry.preview.clone()))
-                        .when(entry.preview_truncated, |preview| {
-                            preview.child(div().text_color(colors.muted).child("Preview shortened"))
-                        }),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_none()
-                        .items_center()
-                        .justify_between()
-                        .gap_1()
-                        .pt_1()
-                        .border_t_1()
-                        .border_color(colors.border)
-                        .child(div().text_xs().text_color(colors.muted).child(format!(
-                            "{} · {}",
-                            label,
-                            size_label(entry.byte_count)
-                        ))),
-                );
+            let content = div()
+                .id("preview-content")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .overflow_x_hidden()
+                .line_height(px(16.))
+                .when_some(self.image.clone(), |pane, image| {
+                    pane.child(
+                        gpui::img(image)
+                            .w_full()
+                            .h(px(186.))
+                            .object_fit(gpui::ObjectFit::Contain),
+                    )
+                })
+                .child(SharedString::from(entry.preview.clone()))
+                .when(entry.preview_truncated, |preview| {
+                    preview.child(div().text_color(colors.muted).child("Preview shortened"))
+                });
+            (
+                content.into_any_element(),
+                Some(format!("{} · {}", label, size_label(entry.byte_count))),
+            )
         } else {
-            pane = pane.child(
+            (
                 div()
                     .flex_1()
                     .flex()
                     .items_center()
                     .justify_center()
                     .text_color(colors.muted)
-                    .child("Select an item"),
-            );
-        }
-        pane
+                    .child("Select an item")
+                    .into_any_element(),
+                None,
+            )
+        };
+
+        div()
+            .w(width)
+            .flex_none()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .p_2()
+            .bg(colors.surface)
+            .child(content)
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_between()
+                    .gap_1()
+                    .pt_1()
+                    .border_t_1()
+                    .border_color(colors.border)
+                    .text_size(px(11.))
+                    .text_color(colors.muted)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .when_some(metadata, |label, metadata| label.child(metadata)),
+                    )
+                    .child(div().flex_none().child("Preview")),
+            )
     }
 }
 
