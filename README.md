@@ -2,7 +2,7 @@
 
 Clipo is a lightweight clipboard history app built with Rust and GPUI. It keeps your recent copies within reach so you can find and reuse them from any app.
 
-Clipboard history works on macOS, Windows, and Linux. On Linux it supports X11 and Wayland sessions that advertise `ext-data-control-v1` or `wlr-data-control-unstable-v1`.
+Clipboard history works on macOS, Windows, and Linux. On Linux it supports X11 and Wayland sessions that advertise `ext-data-control-v1` or `wlr-data-control-unstable-v1`. GNOME on Wayland does not currently provide these protocols, so clipboard history is unavailable in that session.
 
 ## Features
 

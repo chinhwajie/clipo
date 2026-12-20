@@ -195,3 +195,20 @@ fn linux_clipboard_round_trip() {
     assert_eq!(recent.saved.count, 3);
     service.stop().recv_blocking().unwrap();
 }
+
+#[test]
+#[ignore = "requires a dedicated Wayland session without a clipboard manager protocol"]
+fn linux_wayland_without_data_control_reports_unavailable() {
+    const UNSUPPORTED: &str = "This Wayland session does not expose a clipboard manager protocol.";
+    assert!(wayland());
+    let root = tempfile::tempdir().unwrap();
+    let (service, _) = HistoryService::start(root.path().to_owned(), Settings::default(), None);
+    service.check_now();
+    let snapshot = wait(&service, |s| !s.checking);
+    assert_eq!(snapshot.warning, Some(UNSUPPORTED));
+    assert_eq!(
+        service.copy(EntryId(1)).recv_blocking().unwrap(),
+        Err(UNSUPPORTED)
+    );
+    service.stop().recv_blocking().unwrap();
+}
