@@ -1,0 +1,41 @@
+name: Bark Failure Notification
+
+on:
+  workflow_run:
+    workflows: [Package Clipo]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  notify:
+    if: contains(fromJSON('["failure", "timed_out", "startup_failure"]'), github.event.workflow_run.conclusion)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Send Bark notification
+        shell: bash
+        env:
+          BARK_WEBHOOK_URL: ${{ secrets.BARK_WEBHOOK_URL }}
+          WORKFLOW_NAME: ${{ github.event.workflow_run.name }}
+          RUN_NUMBER: ${{ github.event.workflow_run.run_number }}
+          RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+        run: |
+          if [[ -z "$BARK_WEBHOOK_URL" ]]; then
+            echo '::error::BARK_WEBHOOK_URL is missing.'
+            exit 1
+          fi
+
+          payload=$(jq -n \
+            --arg title "$WORKFLOW_NAME failed" \
+            --arg body "$GITHUB_REPOSITORY run #$RUN_NUMBER (attempt $RUN_ATTEMPT)" \
+            --arg url "$RUN_URL" \
+            '{title: $title, body: $body, url: $url}')
+
+          if ! curl --silent --fail --max-time 20 \
+            --header 'Content-Type: application/json' --data-binary "$payload" \
+            --url "$BARK_WEBHOOK_URL" | jq -e '.code == 200' >/dev/null; then
+            echo '::error::Bark did not accept the notification.'
+            exit 1
+          fi
