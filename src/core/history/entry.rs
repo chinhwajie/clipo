@@ -1,4 +1,3 @@
-#[cfg(any(test, target_os = "macos", target_os = "windows"))]
 use std::time::{SystemTime, UNIX_EPOCH};
 use std::{
     collections::HashSet,
@@ -6,19 +5,14 @@ use std::{
     sync::Arc,
 };
 
-#[cfg(any(target_os = "macos", target_os = "windows"))]
 use crate::core::settings::MIB;
-#[cfg(any(target_os = "macos", target_os = "windows"))]
 use tempfile::TempPath;
 use url::Url;
 
 pub(crate) const PAGE: usize = 64;
 
-#[cfg(any(test, target_os = "macos", target_os = "windows"))]
 const ROW_CHARACTERS: usize = 100;
-#[cfg(any(test, target_os = "macos", target_os = "windows"))]
 const PREVIEW_CHARACTERS: usize = 600;
-#[cfg(any(test, target_os = "macos", target_os = "windows"))]
 const PREVIEW_LINES: usize = 12;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -43,7 +37,6 @@ pub(crate) struct EntrySummary {
     pub byte_count: usize,
 }
 
-#[cfg(any(test, target_os = "macos", target_os = "windows"))]
 impl EntrySummary {
     pub fn new(id: EntryId, kind: EntryKind, text: &str) -> Self {
         // Count source characters too, so unprintable input cannot force a full scan.
@@ -83,13 +76,10 @@ impl EntrySummary {
     }
 }
 
-#[cfg(any(target_os = "macos", target_os = "windows"))]
 pub(crate) const MAX_IMAGE: usize = 64 * MIB;
-#[cfg(any(target_os = "macos", target_os = "windows"))]
 pub(crate) const MAX_FILES: usize = 256;
 
 pub(crate) enum ImageSource {
-    #[cfg(any(target_os = "macos", target_os = "windows"))]
     Staged(TempPath),
     Saved(PathBuf),
 }
@@ -97,7 +87,6 @@ pub(crate) enum ImageSource {
 impl ImageSource {
     pub fn path(&self) -> &Path {
         match self {
-            #[cfg(any(target_os = "macos", target_os = "windows"))]
             Self::Staged(file) => file.as_ref(),
             Self::Saved(path) => path,
         }
@@ -105,7 +94,6 @@ impl ImageSource {
 
     pub(super) fn staged_path(&self) -> Option<&Path> {
         match self {
-            #[cfg(any(target_os = "macos", target_os = "windows"))]
             Self::Staged(file) => Some(file.as_ref()),
             Self::Saved(_) => None,
         }
@@ -137,7 +125,6 @@ pub(crate) fn display_files(urls: &[String]) -> String {
         .join("\n")
 }
 
-#[cfg(any(test, target_os = "macos", target_os = "windows"))]
 impl Payload {
     pub fn summary(&self, id: EntryId) -> EntrySummary {
         match self {
@@ -188,7 +175,6 @@ pub(crate) struct Capture {
     pub copied_ms: u64,
 }
 
-#[cfg(any(test, target_os = "macos", target_os = "windows"))]
 impl Capture {
     pub fn new(id: EntryId, payload: impl Into<Arc<Payload>>) -> Self {
         let payload = payload.into();

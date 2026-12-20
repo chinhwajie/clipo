@@ -14,7 +14,6 @@ use crate::core::{
     settings::SearchMode,
 };
 
-#[cfg(any(target_os = "macos", target_os = "windows"))]
 use super::deduplication::{content_fingerprint, duplicate_ids, payload_fields};
 use super::{COLUMNS, COPY_ORDER, object_path, summary};
 
@@ -53,7 +52,6 @@ impl HistoryReader {
         })
     }
 
-    #[cfg(any(target_os = "macos", target_os = "windows"))]
     pub fn duplicate_ids(&self, capture: &Capture) -> Result<Vec<EntryId>> {
         let (kind, body) = payload_fields(&capture.payload, capture.summary.kind)?;
         if body.is_empty() {

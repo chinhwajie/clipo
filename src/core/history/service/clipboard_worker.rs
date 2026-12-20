@@ -1,19 +1,14 @@
-#[cfg(any(target_os = "macos", target_os = "windows"))]
 use super::Reply;
 use super::{Command, SharedHistory};
 use crate::core::history::storage::HistoryReader;
-#[cfg(any(target_os = "macos", target_os = "windows"))]
 use crate::core::{
     history::{Capture, EntryId, Payload},
     settings::MIB,
 };
-#[cfg(any(target_os = "macos", target_os = "windows"))]
 use crate::platform::clipboard;
 use std::{path::Path, sync::mpsc};
-#[cfg(any(target_os = "macos", target_os = "windows"))]
 use std::{sync::Arc, time::Duration};
 
-#[cfg(any(target_os = "macos", target_os = "windows"))]
 pub(super) fn capture_loop(
     root: &Path,
     shared: &SharedHistory,
@@ -119,7 +114,6 @@ pub(super) fn capture_loop(
     }
 }
 
-#[cfg(any(target_os = "macos", target_os = "windows"))]
 fn prepare_capture(
     shared: &SharedHistory,
     reader: &HistoryReader,
@@ -161,7 +155,6 @@ fn prepare_capture(
     Arc::new(capture)
 }
 
-#[cfg(any(target_os = "macos", target_os = "windows"))]
 fn replay_payload(
     shared: &SharedHistory,
     reader: &HistoryReader,
@@ -174,23 +167,6 @@ fn replay_payload(
         .payload(id)
         .map(Arc::new)
         .map_err(|_| "Item no longer available.")
-}
-
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
-pub(super) fn capture_loop(
-    _: &Path,
-    shared: &SharedHistory,
-    input: mpsc::Receiver<Command>,
-    _: HistoryReader,
-    _: Option<String>,
-    _: isize,
-    _: u64,
-) {
-    unavailable(
-        shared,
-        input,
-        "Clipboard capture is unavailable on this platform",
-    );
 }
 
 fn unavailable(shared: &SharedHistory, input: mpsc::Receiver<Command>, error: &'static str) {

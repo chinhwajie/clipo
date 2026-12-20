@@ -4,8 +4,8 @@ use std::{
 };
 
 use crate::core::{
-    history::{ImageSource, MAX_FILES, MAX_IMAGE, Payload, file_path},
-    settings::{MIB, Settings},
+    history::{ImageSource, MAX_FILES, Payload, file_path},
+    settings::MIB,
 };
 
 pub(super) const READ_FAILED: &str = "Clipboard data unavailable.";
@@ -42,25 +42,37 @@ pub(super) fn existing_file(url: &str) -> Result<PathBuf, &'static str> {
         .ok_or(FILE_UNAVAILABLE)
 }
 
+#[cfg(not(target_os = "linux"))]
 pub(super) fn stage_image(
     root: &Path,
-    settings: &Settings,
+    settings: &crate::core::settings::Settings,
     format: &str,
     data: &[u8],
 ) -> Result<Payload, &'static str> {
     let bytes = data.len();
-    if bytes > MAX_IMAGE {
+    if bytes > crate::core::history::MAX_IMAGE {
         return Err(TOO_LARGE);
     }
     if bytes > settings.storage_mib * MIB {
         return Err("Image exceeds storage limit.");
     }
 
+    write_staged_image(root, format, |file| {
+        file.write_all(data).map_err(|_| "Unable to stage image.")?;
+        Ok(bytes)
+    })
+}
+
+pub(super) fn write_staged_image(
+    root: &Path,
+    format: &str,
+    write: impl FnOnce(&mut dyn Write) -> Result<usize, &'static str>,
+) -> Result<Payload, &'static str> {
     let mut file = tempfile::Builder::new()
         .prefix(".stage-")
         .tempfile_in(root.join("objects"))
         .map_err(|_| "Unable to stage image.")?;
-    file.write_all(data).map_err(|_| "Unable to stage image.")?;
+    let bytes = write(&mut file)?;
     Ok(Payload::Image {
         format: format.into(),
         source: ImageSource::Staged(file.into_temp_path()),

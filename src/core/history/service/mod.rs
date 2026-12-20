@@ -96,7 +96,6 @@ impl HistoryState {
         })
     }
 
-    #[cfg(any(target_os = "macos", target_os = "windows"))]
     fn enqueue(&mut self, entry: Arc<Capture>) {
         self.queue.retain(|older| {
             older.summary.id != entry.summary.id
@@ -300,3 +299,6 @@ impl HistoryService {
 
 #[cfg(all(test, target_os = "macos"))]
 mod tests;
+
+#[cfg(all(test, target_os = "linux"))]
+mod linux_tests;

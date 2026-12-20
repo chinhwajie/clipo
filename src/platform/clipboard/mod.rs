@@ -1,10 +1,13 @@
+#[cfg(target_os = "linux")]
+mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
-#[cfg(any(target_os = "macos", target_os = "windows"))]
 mod payload;
 #[cfg(target_os = "windows")]
 mod windows;
 
+#[cfg(target_os = "linux")]
+use linux::Board;
 #[cfg(target_os = "macos")]
 pub(crate) use macos::Board;
 #[cfg(target_os = "windows")]
@@ -14,7 +17,6 @@ pub(crate) use windows::bitmap;
 
 /// An outer error leaves the version pending for retry. An inner error belongs
 /// to a captured version and consumes it, just like an unsupported payload.
-#[cfg(any(target_os = "macos", target_os = "windows"))]
 type ClipboardRead = Result<
     (
         isize,
@@ -49,7 +51,12 @@ pub(crate) fn capture_scope<T>(work: impl FnOnce() -> T) -> T {
     objc2::rc::autoreleasepool(|_| work())
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(not(target_os = "macos"))]
 pub(crate) fn capture_scope<T>(work: impl FnOnce() -> T) -> T {
     work()
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn open(_: Option<&str>) -> Result<Board, &'static str> {
+    Board::open()
 }
