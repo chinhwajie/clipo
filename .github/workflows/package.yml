@@ -98,6 +98,8 @@ jobs:
           if ((Get-FileHash $installed).Hash -ne (Get-FileHash $binary).Hash) {
             throw 'Installed executable does not match the amd64 build'
           }
+      - name: Verify in-app update and restart
+        run: python packaging/update-smoke.py
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: clipo-windows-amd64
@@ -125,6 +127,10 @@ jobs:
           sudo apt-get install -y --no-install-recommends "./dist/clipo_${PACKAGE_VERSION}_amd64.deb"
           test -x /usr/bin/clipo
           test "$(dpkg-query -W -f='${Architecture}' clipo)" = amd64
+      - name: Verify in-app update and restart
+        run: |
+          sudo apt-get install -y --no-install-recommends pkexec polkitd
+          python3 packaging/update-smoke.py
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: clipo-linux-amd64

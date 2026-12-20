@@ -27,11 +27,30 @@ FunctionEnd
 
 Section "Clipo"
     SetOutPath "$INSTDIR"
-    File /oname=Clipo.exe "${APP_BINARY}"
     File "clipo.ico"
     File /oname=LICENSE.txt "..\..\LICENSE"
     WriteUninstaller "$INSTDIR\Uninstall.exe"
     CreateShortCut "$SMPROGRAMS\Clipo.lnk" "$INSTDIR\Clipo.exe" "" "$INSTDIR\clipo.ico"
+
+    # Write the new executable before moving the running copy out of the way.
+    # Keep the previous executable until the new version can start.
+    ClearErrors
+    File /oname=Clipo.exe.new "${APP_BINARY}"
+    IfErrors update_failed
+    IfFileExists "$INSTDIR\Clipo.exe" have_executable
+    IfFileExists "$INSTDIR\Clipo.exe.old" restore_executable replace_executable
+restore_executable:
+    Rename "$INSTDIR\Clipo.exe.old" "$INSTDIR\Clipo.exe"
+    IfErrors update_failed
+have_executable:
+    Delete "$INSTDIR\Clipo.exe.old"
+    ClearErrors
+    Rename "$INSTDIR\Clipo.exe" "$INSTDIR\Clipo.exe.old"
+    IfErrors update_failed
+replace_executable:
+    Rename "$INSTDIR\Clipo.exe.new" "$INSTDIR\Clipo.exe"
+    IfErrors rollback
+
     WriteRegStr HKCU "Software\Clipo" "InstallDir" "$INSTDIR"
     WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayName" "Clipo"
     WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayVersion" "${APP_VERSION}"
@@ -39,11 +58,22 @@ Section "Clipo"
     WriteRegStr HKCU "${UNINSTALL_KEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
     WriteRegDWORD HKCU "${UNINSTALL_KEY}" "NoModify" 1
     WriteRegDWORD HKCU "${UNINSTALL_KEY}" "NoRepair" 1
+    Goto done
+
+rollback:
+    Rename "$INSTDIR\Clipo.exe.old" "$INSTDIR\Clipo.exe"
+update_failed:
+    Delete "$INSTDIR\Clipo.exe.new"
+    SetErrorLevel 1
+    MessageBox MB_ICONSTOP "Clipo could not replace the application executable." /SD IDOK
+    Abort
+done:
 SectionEnd
 
 Section "Uninstall"
     Delete "$SMPROGRAMS\Clipo.lnk"
     Delete "$INSTDIR\Clipo.exe"
+    Delete "$INSTDIR\Clipo.exe.old"
     Delete "$INSTDIR\clipo.ico"
     Delete "$INSTDIR\LICENSE.txt"
     Delete "$INSTDIR\Uninstall.exe"

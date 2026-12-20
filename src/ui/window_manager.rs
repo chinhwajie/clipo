@@ -323,6 +323,12 @@ pub(crate) fn check_for_updates(cx: &mut App) {
     show_about(cx);
 }
 
+pub(crate) fn open_update_from_tray(cx: &mut App) {
+    if !updates::restart_if_ready(cx) {
+        check_for_updates(cx);
+    }
+}
+
 pub(crate) fn show_about(cx: &mut App) {
     cx.global_mut::<WindowSession>().history_requests.cancel();
     if let Some(history) = find_window::<HistoryPanel>(cx) {

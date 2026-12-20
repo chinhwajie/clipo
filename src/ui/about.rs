@@ -41,8 +41,8 @@ impl Render for AboutView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = Palette::resolve(theme::appearance(window, cx));
         let status = cx.global::<UpdateStatus>();
-        let download = status.download().map(str::to_owned);
-        let checking = status.checking();
+        let action = status.action();
+        let can_check = status.can_check();
 
         div()
             .key_context("ClipoAbout")
@@ -104,15 +104,15 @@ impl Render for AboutView {
                     .text_size(px(12.))
                     .child(
                         button("about-check-updates", "Check for Updates", false, colors)
-                            .when(checking, |button| button.text_color(colors.muted))
-                            .when(!checking, |button| {
+                            .when(!can_check, |button| button.text_color(colors.muted))
+                            .when(can_check, |button| {
                                 button.on_click(|_, _, cx| updates::check(cx))
                             }),
                     )
-                    .when_some(download, |row, url| {
+                    .when_some(action, |row, (label, action)| {
                         row.child(
-                            button("download-update", "Download", true, colors)
-                                .on_click(move |_, _, cx| cx.open_url(&url)),
+                            button("about-update-action", label, true, colors)
+                                .on_click(move |_, _, cx| action(cx)),
                         )
                     })
                     .child(

@@ -24,6 +24,8 @@ On Linux, clipboard capture and replay work on X11 and Wayland compositors that 
 
 Open **Settings** from the Clipo icon to change the shortcut, appearance, capture options, storage limits, or update checks.
 
+Clipo downloads and installs updates in the background on macOS and Windows. Choose **Restart Now** when the update is ready. On Ubuntu, Clipo downloads the update and asks for system authorization when you choose **Install Update**.
+
 ## License
 
 Clipo is released under the [MIT License](LICENSE).

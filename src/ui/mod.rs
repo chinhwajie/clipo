@@ -17,7 +17,9 @@ pub(crate) use shortcuts::QuitShortcut;
 pub(crate) use shortcuts::{
     CheckForUpdates, CloseWindow, FocusSearch, OpenAbout, OpenSettings, Quit,
 };
-pub(crate) use window_manager::{check_for_updates, show_about, show_history, show_settings};
+pub(crate) use window_manager::{
+    check_for_updates, open_update_from_tray, show_about, show_history, show_settings,
+};
 #[cfg(target_os = "macos")]
 pub(crate) use window_manager::{dismiss_history_on_app_switch, quit_from_shortcut};
 

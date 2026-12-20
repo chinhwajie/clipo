@@ -1,14 +1,19 @@
-use std::time::Duration;
+use std::{path::PathBuf, time::Duration};
 
+use async_channel::Sender;
 use gpui::{App, Global};
+use semver::Version;
 
 use crate::{
     core::{
         settings::Settings,
-        updates::{self, Update},
+        updates::{self, DownloadedUpdate, Update},
     },
     platform::desktop,
 };
+
+#[cfg(all(test, any(target_os = "windows", target_os = "linux")))]
+mod smoke;
 
 const FIRST_CHECK_DELAY: Duration = Duration::from_secs(10);
 const AUTO_CHECK_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
@@ -19,32 +24,67 @@ pub(super) enum UpdateStatus {
     Idle,
     Checking,
     UpToDate,
-    Available(Update),
+    Downloading(Version),
+    Installing(Version),
+    Downloaded {
+        package: DownloadedUpdate,
+        target: PathBuf,
+        failed: bool,
+    },
+    Ready(Version, PathBuf),
+    Manual {
+        update: Update,
+        failed: bool,
+    },
     Failed,
 }
 
 impl Global for UpdateStatus {}
 
 impl UpdateStatus {
+    fn is_busy(&self) -> bool {
+        matches!(
+            self,
+            Self::Checking | Self::Downloading(_) | Self::Installing(_)
+        )
+    }
+
     pub fn description(&self) -> String {
         match self {
-            Self::Idle => "Check GitHub Releases for a new version.".into(),
+            Self::Idle => "Check for a new version of Clipo.".into(),
             Self::Checking => "Checking for updates…".into(),
             Self::UpToDate => "You’re up to date.".into(),
-            Self::Available(update) => format!("Version {} is available.", update.version),
+            Self::Downloading(version) => format!("Downloading version {version}…"),
+            Self::Installing(version) => format!("Installing version {version}…"),
+            Self::Downloaded { failed: true, .. } => "Installation failed. Try again.".into(),
+            Self::Downloaded { package, .. } => {
+                format!("Version {} is ready to install.", package.update.version)
+            }
+            Self::Ready(version, _) => format!("Restart to use version {version}."),
+            Self::Manual { failed: true, .. } => {
+                "Could not install the update automatically.".into()
+            }
+            Self::Manual { update, .. } => format!("Version {} is available.", update.version),
             Self::Failed => "Could not check for updates.".into(),
         }
     }
 
-    pub fn download(&self) -> Option<&str> {
-        match self {
-            Self::Available(update) => Some(&update.installer_url),
-            _ => None,
-        }
+    pub fn can_check(&self) -> bool {
+        matches!(
+            self,
+            Self::Idle | Self::UpToDate | Self::Manual { .. } | Self::Failed
+        )
     }
 
-    pub fn checking(&self) -> bool {
-        matches!(self, Self::Checking)
+    pub fn action(&self) -> Option<(&'static str, fn(&mut App))> {
+        match self {
+            Self::Downloaded { .. } => Some(("Install Update", install)),
+            Self::Ready(..) => Some(("Restart Now", |cx| {
+                restart_if_ready(cx);
+            })),
+            Self::Manual { .. } => Some(("Download", open_download)),
+            _ => None,
+        }
     }
 }
 
@@ -77,36 +117,136 @@ pub(super) fn initialize(cx: &mut App) {
 }
 
 pub(super) fn check(cx: &mut App) {
-    if cx.global::<UpdateStatus>().checking() {
+    if !cx.global::<UpdateStatus>().can_check() {
         return;
     }
-    *cx.global_mut::<UpdateStatus>() = UpdateStatus::Checking;
-    let (sender, receiver) = async_channel::bounded(1);
-    let worker = std::thread::Builder::new().name("clipo-update-check".into());
-    if worker
-        .spawn(move || {
-            let _ = sender.try_send(updates::check());
-        })
-        .is_err()
-    {
-        *cx.global_mut::<UpdateStatus>() = UpdateStatus::Failed;
+    set_status(UpdateStatus::Checking, cx);
+    run_worker(cx, |sender| {
+        let update = match updates::check() {
+            Ok(Some(update)) => update,
+            Ok(None) => return UpdateStatus::UpToDate,
+            Err(error) => {
+                eprintln!("Clipo update check failed: {error:#}");
+                return UpdateStatus::Failed;
+            }
+        };
+        let target = match updates::install_target() {
+            Ok(target) if update.can_download() => target,
+            _ => {
+                return UpdateStatus::Manual {
+                    update,
+                    failed: false,
+                };
+            }
+        };
+        let _ = sender.try_send(UpdateStatus::Downloading(update.version.clone()));
+        let package = match update.download() {
+            Ok(package) => package,
+            Err(error) => {
+                eprintln!("Clipo update download failed: {error:#}");
+                return UpdateStatus::Manual {
+                    update,
+                    failed: true,
+                };
+            }
+        };
+
+        if cfg!(target_os = "linux") {
+            UpdateStatus::Downloaded {
+                package,
+                target,
+                failed: false,
+            }
+        } else {
+            let _ = sender.try_send(UpdateStatus::Installing(package.update.version.clone()));
+            match package.install(&target) {
+                Ok(path) => UpdateStatus::Ready(package.update.version, path),
+                Err(error) => {
+                    eprintln!("Clipo update installation failed: {error:#}");
+                    UpdateStatus::Manual {
+                        update: package.update,
+                        failed: true,
+                    }
+                }
+            }
+        }
+    });
+}
+
+fn install(cx: &mut App) {
+    let status = cx.global_mut::<UpdateStatus>();
+    if !matches!(status, UpdateStatus::Downloaded { .. }) {
+        return;
+    }
+    let UpdateStatus::Downloaded {
+        package, target, ..
+    } = std::mem::take(status)
+    else {
+        unreachable!();
+    };
+    set_status(UpdateStatus::Installing(package.update.version.clone()), cx);
+    run_worker(cx, move |_| match package.install(&target) {
+        Ok(path) => UpdateStatus::Ready(package.update.version, path),
+        Err(error) => {
+            eprintln!("Clipo update installation failed: {error:#}");
+            UpdateStatus::Downloaded {
+                package,
+                target,
+                failed: true,
+            }
+        }
+    });
+}
+
+pub(super) fn restart_if_ready(cx: &mut App) -> bool {
+    let UpdateStatus::Ready(_, path) = cx.global::<UpdateStatus>() else {
+        return false;
+    };
+    cx.set_restart_path(path.clone());
+    cx.restart();
+    true
+}
+
+fn open_download(cx: &mut App) {
+    if let UpdateStatus::Manual { update, .. } = cx.global::<UpdateStatus>() {
+        cx.open_url(&update.installer_url.clone());
+    }
+}
+
+fn set_status(status: UpdateStatus, cx: &mut App) {
+    let menu_label = match &status {
+        UpdateStatus::Ready(..) => "Restart to Update",
+        UpdateStatus::Downloaded { .. } | UpdateStatus::Manual { .. } => "Update Available…",
+        _ => "Check for Updates…",
+    };
+    desktop::update_menu_label(menu_label, cx);
+    *cx.global_mut::<UpdateStatus>() = status;
+}
+
+fn run_worker(
+    cx: &mut App,
+    work: impl FnOnce(&Sender<UpdateStatus>) -> UpdateStatus + Send + 'static,
+) {
+    let (sender, receiver) = async_channel::unbounded();
+    let worker = std::thread::Builder::new().name("clipo-update".into());
+    if let Err(error) = worker.spawn(move || {
+        let status = work(&sender);
+        let _ = sender.try_send(status);
+    }) {
+        eprintln!("Clipo could not start its update worker: {error}");
+        set_status(UpdateStatus::Failed, cx);
         return;
     }
 
     cx.spawn(async move |cx| {
-        let status = match receiver.recv().await {
-            Ok(Ok(Some(update))) => UpdateStatus::Available(update),
-            Ok(Ok(None)) => UpdateStatus::UpToDate,
-            Ok(Err(error)) => {
-                eprintln!("Clipo update check failed: {error:#}");
-                UpdateStatus::Failed
+        while let Ok(status) = receiver.recv().await {
+            let finished = !status.is_busy();
+            cx.update(|cx| set_status(status, cx));
+            if finished {
+                return;
             }
-            Err(_) => UpdateStatus::Failed,
-        };
-        cx.update(|cx| {
-            desktop::indicate_update(matches!(status, UpdateStatus::Available(_)), cx);
-            *cx.global_mut::<UpdateStatus>() = status;
-        });
+        }
+        cx.update(|cx| set_status(UpdateStatus::Failed, cx));
     })
     .detach();
 }

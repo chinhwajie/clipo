@@ -27,6 +27,7 @@ pub(crate) enum DesktopCommand {
     OpenSettings,
     OpenAbout,
     CheckForUpdates,
+    OpenUpdateFromTray,
     Quit,
 }
 
@@ -87,8 +88,11 @@ pub(crate) fn has_global_shortcut(cx: &App) -> bool {
     cx.global::<Desktop>().shortcuts.is_registered()
 }
 
-pub(crate) fn indicate_update(available: bool, cx: &App) {
-    if let Some(tray) = &cx.global::<Desktop>().tray {
-        tray.indicate_update(available);
+pub(crate) fn update_menu_label(label: &str, cx: &App) {
+    if let Some(tray) = cx
+        .try_global::<Desktop>()
+        .and_then(|desktop| desktop.tray.as_ref())
+    {
+        tray.set_update_label(label);
     }
 }

@@ -18,12 +18,8 @@ pub(super) struct StatusMenu {
 }
 
 impl StatusMenu {
-    pub fn indicate_update(&self, available: bool) {
-        self.check_updates.set_text(if available {
-            "Update Available…"
-        } else {
-            "Check for Updates…"
-        });
+    pub fn set_update_label(&self, label: &str) {
+        self.check_updates.set_text(label);
     }
 }
 
@@ -35,7 +31,7 @@ pub(super) fn create(
             HISTORY => DesktopCommand::OpenHistory,
             SETTINGS => DesktopCommand::OpenSettings,
             ABOUT => DesktopCommand::OpenAbout,
-            CHECK_UPDATES => DesktopCommand::CheckForUpdates,
+            CHECK_UPDATES => DesktopCommand::OpenUpdateFromTray,
             QUIT => DesktopCommand::Quit,
             _ => return,
         };

@@ -787,7 +787,7 @@ dependencies = [
 
 [[package]]
 name = "clipo"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "accessibility-sys",
  "anyhow",
@@ -800,7 +800,9 @@ dependencies = [
  "global-hotkey",
  "gpui",
  "gpui_platform",
+ "hex",
  "image",
+ "libc",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
  "objc2-core-foundation",
@@ -815,6 +817,7 @@ dependencies = [
  "semver",
  "serde",
  "serde_json",
+ "sha2",
  "tempfile",
  "tray-icon",
  "unicode-segmentation",
@@ -824,6 +827,7 @@ dependencies = [
  "wayland-protocols",
  "wayland-protocols-wlr",
  "windows 0.62.2",
+ "windows-registry",
  "wl-clipboard-rs",
  "x11rb",
  "xxhash-rust",

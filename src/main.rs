@@ -17,11 +17,14 @@ fn run_desktop_command(command: DesktopCommand, cx: &mut App) {
         DesktopCommand::OpenSettings => ui::show_settings(cx),
         DesktopCommand::OpenAbout => ui::show_about(cx),
         DesktopCommand::CheckForUpdates => ui::check_for_updates(cx),
+        DesktopCommand::OpenUpdateFromTray => ui::open_update_from_tray(cx),
         DesktopCommand::Quit => cx.quit(),
     }
 }
 
 fn main() {
+    #[cfg(target_os = "windows")]
+    core::updates::remove_previous_executable();
     let Ok(root) = core::settings::file::data_directory() else {
         eprintln!("Clipo cannot open its data folder.");
         return;

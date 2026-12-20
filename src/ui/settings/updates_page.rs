@@ -16,14 +16,14 @@ impl SettingsView {
     ) -> Div {
         let status = cx.global::<UpdateStatus>();
         let description = status.description();
-        let download = status.download().map(str::to_owned);
-        let checking = status.checking();
+        let action = status.action();
+        let can_check = status.can_check();
 
         group(colors)
             .child(
                 section(
-                    "Automatic update checks",
-                    "Check GitHub Releases in the background. Installers open in your browser.",
+                    "Automatic updates",
+                    "Check for updates and download them in the background.",
                     colors,
                 )
                 .child(
@@ -47,15 +47,15 @@ impl SettingsView {
                         .flex_none()
                         .child(
                             button("settings-check-update", "Check Now", false, colors)
-                                .when(checking, |button| button.text_color(colors.muted))
-                                .when(!checking, |button| {
+                                .when(!can_check, |button| button.text_color(colors.muted))
+                                .when(can_check, |button| {
                                     button.on_click(|_, _, cx| updates::check(cx))
                                 }),
                         )
-                        .when_some(download, |row, url| {
+                        .when_some(action, |row, (label, action)| {
                             row.child(
-                                button("settings-download-update", "Download", true, colors)
-                                    .on_click(move |_, _, cx| cx.open_url(&url)),
+                                button("settings-update-action", label, true, colors)
+                                    .on_click(move |_, _, cx| action(cx)),
                             )
                         }),
                 ),
