@@ -65,7 +65,14 @@ impl SearchField {
             return;
         }
         let key = &event.keystroke;
-        if let Some(command) = SearchCommand::from_key(&key.key) {
+        let command = SearchCommand::from_key(&key.key).or_else(|| {
+            if self.query().is_empty() && !key.modifiers.modified() {
+                SearchCommand::preview_from_key(&key.key)
+            } else {
+                None
+            }
+        });
+        if let Some(command) = command {
             window.prevent_default();
             cx.stop_propagation();
             cx.emit(SearchEvent::Command(command));

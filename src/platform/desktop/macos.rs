@@ -1,4 +1,9 @@
-use gpui::App;
+pub(super) mod quit_key;
+
+use gpui::{App, Window};
+use objc2::rc::Retained;
+use objc2_app_kit::{NSView, NSWindow};
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 pub(crate) fn prepare_text_input() {
     use objc2::{
@@ -52,4 +57,15 @@ pub(super) fn set_application_icon() {
     let app = NSApplication::sharedApplication(main_thread);
     // SAFETY: AppKit is called on the main thread with an owned NSImage.
     unsafe { app.setApplicationIconImage(Some(&icon)) };
+}
+
+pub(in crate::platform) fn appkit_window(window: &Window) -> Option<Retained<NSWindow>> {
+    let handle = HasWindowHandle::window_handle(window).ok()?;
+    let RawWindowHandle::AppKit(handle) = handle.as_raw() else {
+        return None;
+    };
+    // GPUI lends its live NSView on the UI thread, and AppKit retains the window
+    // returned to the caller.
+    let view = unsafe { &*handle.ns_view.cast::<NSView>().as_ptr() };
+    view.window()
 }

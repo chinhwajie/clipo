@@ -1,12 +1,15 @@
+pub(super) mod geometry;
 mod layout;
 #[cfg(target_os = "linux")]
 mod linux_resize;
+#[cfg(target_os = "macos")]
+mod quit_confirmation;
 mod selection;
 
 use std::{sync::Arc, time::Duration};
 
 use gpui::{
-    Context, Entity, FocusHandle, IntoElement, KeyDownEvent, Render, ScrollStrategy,
+    Context, Entity, FocusHandle, IntoElement, KeyDownEvent, Pixels, Render, ScrollStrategy,
     UniformListScrollHandle, Window, div, prelude::*, px,
 };
 
@@ -15,7 +18,10 @@ use crate::{
         history::{EntryId, EntryKind, EntrySummary, HistoryService, Page},
         settings::{SearchMode, Settings},
     },
-    platform::{focus::ExternalApplication, window_placement::HistoryPlacement},
+    platform::{
+        focus::ExternalApplication,
+        window_placement::{HistoryPlacement, resize_history},
+    },
 };
 
 use selection::HistorySelection;
@@ -24,8 +30,14 @@ use super::{
     search::{SearchCommand, SearchEvent, SearchField},
     shortcuts::{CloseWindow, FocusSearch, HISTORY_KEY_CONTEXT},
     theme::{self, Palette, observe_system_appearance},
-    window_manager::HistoryLayout,
+    window_manager::{history_geometry, save_history_geometry, update_history_geometry},
 };
+
+struct PreviewResize {
+    target_width: Pixels,
+    list_width: Pixels,
+    _timeout: gpui::Task<()>,
+}
 
 pub(super) struct HistoryPanel {
     previous_app: Option<ExternalApplication>,
@@ -46,6 +58,12 @@ pub(super) struct HistoryPanel {
     image_id: Option<EntryId>,
     image: Option<Arc<gpui::RenderImage>>,
     search_mode: SearchMode,
+    show_preview: bool,
+    preview_resize_pending: Option<PreviewResize>,
+    #[cfg(target_os = "macos")]
+    quit_confirmation: Option<gpui::Task<()>>,
+    #[cfg(target_os = "macos")]
+    quit_key: Option<crate::platform::desktop::QuitKeyMonitor>,
     scroll: UniformListScrollHandle,
 }
 
@@ -56,27 +74,54 @@ impl HistoryPanel {
         cx: &mut Context<Self>,
     ) -> Self {
         observe_system_appearance(window, cx);
-        cx.on_release(|view, cx| view.release_preview(cx)).detach();
+        cx.on_release(|view, cx| {
+            view.release_preview(cx);
+            save_history_geometry(cx);
+        })
+        .detach();
         let mut was_key = window.is_window_active();
-        cx.observe_window_activation(window, move |_, window, _| {
+        cx.observe_window_activation(window, move |_view, window, _cx| {
             if window.is_window_active() {
                 was_key = true;
-            } else if was_key {
-                window.remove_window();
+            } else {
+                #[cfg(target_os = "macos")]
+                _view.cancel_quit_hold(_cx);
+                if was_key {
+                    window.remove_window();
+                }
             }
         })
         .detach();
-        cx.observe_window_bounds(window, |_, window, cx| {
+        let mut viewport = window.viewport_size();
+        cx.observe_window_bounds(window, move |view, window, cx| {
             let size = window.viewport_size();
-            if size.width > px(0.)
-                && size.height > px(0.)
-                && cx.global::<HistoryLayout>().window_size != size
-            {
-                cx.global_mut::<HistoryLayout>().window_size = size;
+            if size == viewport {
+                return;
             }
+            let width_changed = viewport.width != size.width;
+            viewport = size;
+            if !window.is_window_active() || size.width <= px(0.) || size.height <= px(0.) {
+                return;
+            }
+            let mut geometry = history_geometry(cx);
+            if width_changed {
+                if let Some(resize) = &view.preview_resize_pending {
+                    if (size.width - resize.target_width).as_f32().abs() <= 1. {
+                        view.preview_resize_pending = None;
+                    }
+                } else {
+                    geometry::remember_resize(&mut geometry, size.width, view.show_preview);
+                }
+            }
+            geometry.height = size.height.as_f32().round() as u32;
+            update_history_geometry(cx, geometry);
         })
         .detach();
-        let search_mode = cx.global::<Settings>().search_mode;
+        let settings = cx.global::<Settings>();
+        let search_mode = settings.search_mode;
+        let show_preview = settings.show_history_preview;
+        #[cfg(target_os = "macos")]
+        let quit_key = Self::observe_quit_key(window, settings.hold_to_quit, cx);
         let search = cx.new(|cx| SearchField::new(window, cx));
         search.update(cx, |field, cx| field.focus(window, cx));
         cx.subscribe_in(
@@ -93,8 +138,16 @@ impl HistoryPanel {
             },
         )
         .detach();
-        cx.observe_global::<Settings>(|view, cx| {
-            let mode = cx.global::<Settings>().search_mode;
+        let mut preview_setting = show_preview;
+        cx.observe_global_in::<Settings>(window, move |view, window, cx| {
+            let settings = cx.global::<Settings>();
+            let mode = settings.search_mode;
+            #[cfg(target_os = "macos")]
+            view.set_quit_guard(settings.hold_to_quit);
+            if preview_setting != settings.show_history_preview {
+                preview_setting = settings.show_history_preview;
+                view.set_preview(preview_setting, window, cx);
+            }
             if view.search_mode != mode {
                 view.search_mode = mode;
                 view.update_search(view.results.query().to_owned(), cx);
@@ -122,6 +175,12 @@ impl HistoryPanel {
             image_id: None,
             image: None,
             search_mode,
+            show_preview,
+            preview_resize_pending: None,
+            #[cfg(target_os = "macos")]
+            quit_confirmation: None,
+            #[cfg(target_os = "macos")]
+            quit_key,
             scroll: UniformListScrollHandle::default(),
         };
         view.refresh(cx);
@@ -229,10 +288,49 @@ impl HistoryPanel {
         }
     }
 
+    fn set_preview(&mut self, visible: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.show_preview != visible {
+            let geometry = history_geometry(cx);
+            let viewport_width = window.viewport_size().width;
+            let list_width = if let Some(pending) = &self.preview_resize_pending {
+                pending.list_width
+            } else if self.show_preview {
+                geometry::panes(viewport_width, geometry.split_permille).0
+            } else {
+                viewport_width
+            };
+            self.show_preview = visible;
+            let width = if visible {
+                geometry::popup_width(geometry, true)
+            } else {
+                list_width
+            };
+            if self.preview_resize_pending.is_some() || width != viewport_width {
+                let target_width = resize_history(window, width, cx);
+                self.preview_resize_pending = Some(PreviewResize {
+                    target_width,
+                    list_width,
+                    // Some window managers can override or ignore a requested size.
+                    _timeout: cx.spawn_in(window, async move |view, cx| {
+                        cx.background_executor()
+                            .timer(Duration::from_millis(300))
+                            .await;
+                        let _ = view.update(cx, |view, cx| {
+                            view.preview_resize_pending = None;
+                            cx.notify();
+                        });
+                    }),
+                });
+            }
+        }
+        self.update_preview(cx);
+        cx.notify();
+    }
+
     fn update_preview(&mut self, cx: &mut Context<Self>) {
         let selected = self
             .selected()
-            .filter(|entry| entry.kind == EntryKind::Image)
+            .filter(|entry| self.show_preview && entry.kind == EntryKind::Image)
             .map(|entry| entry.id);
         if self.image_id == selected {
             return;
@@ -335,7 +433,15 @@ impl HistoryPanel {
         if self.search.read(cx).composing() {
             return;
         }
-        let Some(command) = SearchCommand::from_key(&event.keystroke.key) else {
+        let key = &event.keystroke;
+        let command = SearchCommand::from_key(&key.key).or_else(|| {
+            if !key.modifiers.modified() && self.search.read(cx).query().is_empty() {
+                SearchCommand::preview_from_key(&key.key)
+            } else {
+                None
+            }
+        });
+        let Some(command) = command else {
             return;
         };
         self.handle_search_command(command, window, cx);
@@ -350,6 +456,8 @@ impl HistoryPanel {
         cx: &mut Context<Self>,
     ) {
         match command {
+            SearchCommand::ShowPreview => self.set_preview(true, window, cx),
+            SearchCommand::HidePreview => self.set_preview(false, window, cx),
             SearchCommand::Previous | SearchCommand::Next => {
                 self.message = None;
                 let down = matches!(command, SearchCommand::Next);
@@ -406,12 +514,20 @@ impl Render for HistoryPanel {
                     .flex_none()
                     .flex()
                     .items_center()
+                    .gap_2()
                     .border_b_1()
                     .border_color(colors.border)
-                    .child(self.search_bar(colors, cx)),
+                    .child(self.search_bar(colors, cx))
+                    .child(self.preview_toggle(colors, cx)),
             )
             .child(self.render_history(window.viewport_size().width, colors, cx));
 
+        #[cfg(target_os = "macos")]
+        let history = history.on_action(cx.listener(
+            |view, _: &super::shortcuts::QuitShortcut, _, cx| {
+                view.quit_shortcut_fallback(cx);
+            },
+        ));
         #[cfg(target_os = "linux")]
         let history = history.children(linux_resize::render());
         history

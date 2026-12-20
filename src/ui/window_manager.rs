@@ -1,23 +1,37 @@
+use std::time::Duration;
+
 use gpui::{
-    App, AppContext, Bounds, Global, Pixels, Size, TaskExt, WindowBounds, WindowDecorations,
-    WindowHandle, WindowKind, WindowOptions, px, size,
+    App, AppContext, Bounds, Global, Task, TaskExt, WindowBounds, WindowDecorations, WindowHandle,
+    WindowKind, WindowOptions, px, size,
 };
 
 use crate::{
-    core::history::HistoryService,
+    core::{
+        history::HistoryService,
+        settings::{HistoryGeometry, Settings},
+    },
     platform::{
         focus::ExternalApplication,
         window_placement::{HistoryPlacement, enable_history_resize},
     },
 };
 
-use super::{history::HistoryPanel, settings::SettingsView};
+use super::{
+    about::AboutView,
+    history::{
+        HistoryPanel,
+        geometry::{MIN_LIST_WIDTH, popup_width},
+    },
+    settings::SettingsView,
+    updates,
+};
 #[cfg(target_os = "macos")]
 use crate::platform::focus::composition_input_source;
 
 struct WindowSession {
     history_requests: HistoryRequests,
     opening_settings: bool,
+    opening_about: bool,
 }
 
 impl Global for WindowSession {}
@@ -55,28 +69,49 @@ impl HistoryRequests {
     }
 }
 
-pub(super) struct HistoryLayout {
-    pub window_size: Size<Pixels>,
-    pub left_fraction: f32,
-}
-
-impl Default for HistoryLayout {
-    fn default() -> Self {
-        Self {
-            window_size: size(px(640.), px(460.)),
-            left_fraction: 0.61,
-        }
-    }
+struct HistoryLayout {
+    geometry: HistoryGeometry,
+    save_task: Option<Task<()>>,
 }
 
 impl Global for HistoryLayout {}
+
+pub(super) fn history_geometry(cx: &App) -> HistoryGeometry {
+    cx.global::<HistoryLayout>().geometry
+}
+
+pub(super) fn update_history_geometry(cx: &mut App, geometry: HistoryGeometry) {
+    if geometry == history_geometry(cx) {
+        return;
+    }
+    let save_task = cx.spawn(async move |cx| {
+        cx.background_executor()
+            .timer(Duration::from_millis(250))
+            .await;
+        cx.update(save_history_geometry);
+    });
+    let layout = cx.global_mut::<HistoryLayout>();
+    layout.geometry = geometry;
+    layout.save_task = Some(save_task);
+}
+
+pub(super) fn save_history_geometry(cx: &mut App) {
+    let geometry = history_geometry(cx);
+    if geometry != cx.global::<Settings>().history_geometry {
+        cx.global_mut::<Settings>().history_geometry = geometry;
+    }
+}
 
 pub(super) fn initialize(cx: &mut App) {
     cx.set_global(WindowSession {
         history_requests: HistoryRequests::default(),
         opening_settings: false,
+        opening_about: false,
     });
-    cx.set_global(HistoryLayout::default());
+    cx.set_global(HistoryLayout {
+        geometry: cx.global::<Settings>().history_geometry,
+        save_task: None,
+    });
     #[cfg(target_os = "macos")]
     cx.on_keyboard_layout_change(|cx| {
         if composition_input_source()
@@ -161,7 +196,15 @@ fn open_history(
         return None;
     }
 
-    let bounds = Bounds::centered(None, cx.global::<HistoryLayout>().window_size, cx);
+    let geometry = history_geometry(cx);
+    let bounds = Bounds::centered(
+        None,
+        size(
+            popup_width(geometry, cx.global::<Settings>().show_history_preview),
+            px(geometry.height as f32),
+        ),
+        cx,
+    );
 
     Some(cx.open_window(
         WindowOptions {
@@ -176,7 +219,10 @@ fn open_history(
             is_movable: false,
             is_resizable: true,
             window_decorations: Some(WindowDecorations::Client),
-            window_min_size: Some(size(px(360.), px(230.))),
+            window_min_size: Some(size(
+                px(MIN_LIST_WIDTH),
+                px(HistoryGeometry::MIN_HEIGHT as f32),
+            )),
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             ..Default::default()
         },
@@ -208,6 +254,18 @@ fn activate_panel_application(cx: &mut App) {
     if composition_input_source() {
         cx.activate(true);
     }
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn quit_from_shortcut(cx: &mut App) {
+    if let Some(history) = find_window::<HistoryPanel>(cx)
+        && history
+            .update(cx, |panel, _, cx| panel.quit_shortcut_fallback(cx))
+            .is_ok()
+    {
+        return;
+    }
+    cx.quit();
 }
 
 #[cfg(target_os = "macos")]
@@ -254,6 +312,50 @@ pub(crate) fn show_settings(cx: &mut App) {
     cx.spawn(async move |cx| {
         let result = opening.await.map(|_| ());
         cx.update(|cx| cx.global_mut::<WindowSession>().opening_settings = false);
+        result
+    })
+    .detach_and_log_err(cx);
+    cx.activate(true);
+}
+
+pub(crate) fn check_for_updates(cx: &mut App) {
+    updates::check(cx);
+    show_about(cx);
+}
+
+pub(crate) fn show_about(cx: &mut App) {
+    cx.global_mut::<WindowSession>().history_requests.cancel();
+    if let Some(history) = find_window::<HistoryPanel>(cx) {
+        let _ = history.update(cx, |_, window, _| window.remove_window());
+    }
+    if let Some(about) = find_window::<AboutView>(cx) {
+        let _ = about.update(cx, |_, window, _| window.activate_window());
+        cx.activate(true);
+        return;
+    }
+    let session = cx.global_mut::<WindowSession>();
+    if session.opening_about {
+        return;
+    }
+    session.opening_about = true;
+
+    let bounds = Bounds::centered(None, size(px(362.), px(172.)), cx);
+    let opening = cx.open_window(
+        WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            is_resizable: false,
+            ..Default::default()
+        },
+        |window, cx| {
+            #[cfg(target_os = "windows")]
+            crate::platform::desktop::apply_window_icon(window);
+            window.set_window_title("About Clipo");
+            cx.new(|cx| AboutView::new(window, cx))
+        },
+    );
+    cx.spawn(async move |cx| {
+        let result = opening.await.map(|_| ());
+        cx.update(|cx| cx.global_mut::<WindowSession>().opening_about = false);
         result
     })
     .detach_and_log_err(cx);

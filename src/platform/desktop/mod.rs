@@ -4,24 +4,29 @@ mod macos;
 mod windows;
 
 #[cfg(target_os = "macos")]
+pub(super) use macos::appkit_window;
+#[cfg(target_os = "macos")]
+pub(crate) use macos::quit_key::{QuitKeyEvent, QuitKeyMonitor};
+#[cfg(target_os = "macos")]
 pub(crate) use macos::{prepare_text_input, set_dock_icon_hidden};
 #[cfg(target_os = "windows")]
 pub(crate) use windows::apply_window_icon;
 
 use async_channel::Receiver;
 use gpui::{App, Global};
-use tray_icon::TrayIcon;
 
 #[cfg(target_os = "macos")]
 use super::focus::{ApplicationActivationObserver, ExternalApplication};
 use super::{
     global_shortcuts::GlobalShortcuts,
-    tray::{self, TrayAction},
+    tray::{self, StatusMenu, TrayAction},
 };
 
 pub(crate) enum DesktopEvent {
     OpenHistory,
     OpenSettings,
+    OpenAbout,
+    CheckForUpdates,
     Quit,
     ShortcutPressed(u32),
     #[cfg(target_os = "macos")]
@@ -30,7 +35,7 @@ pub(crate) enum DesktopEvent {
 
 struct Desktop {
     shortcuts: GlobalShortcuts,
-    _tray: Option<TrayIcon>,
+    tray: Option<StatusMenu>,
     #[cfg(target_os = "macos")]
     _activation_observer: ApplicationActivationObserver,
 }
@@ -58,13 +63,15 @@ pub(crate) fn initialize(cx: &mut App) -> Receiver<DesktopEvent> {
         let event = match action {
             TrayAction::OpenHistory => DesktopEvent::OpenHistory,
             TrayAction::OpenSettings => DesktopEvent::OpenSettings,
+            TrayAction::OpenAbout => DesktopEvent::OpenAbout,
+            TrayAction::CheckForUpdates => DesktopEvent::CheckForUpdates,
             TrayAction::Quit => DesktopEvent::Quit,
         };
         let _ = sender.try_send(event);
     });
     cx.set_global(Desktop {
         shortcuts,
-        _tray: tray,
+        tray,
         #[cfg(target_os = "macos")]
         _activation_observer: activation_observer,
     });
@@ -81,4 +88,10 @@ pub(crate) fn matches_shortcut(id: u32, cx: &App) -> bool {
 
 pub(crate) fn has_global_shortcut(cx: &App) -> bool {
     cx.global::<Desktop>().shortcuts.is_registered()
+}
+
+pub(crate) fn indicate_update(available: bool, cx: &App) {
+    if let Some(tray) = &cx.global::<Desktop>().tray {
+        tray.indicate_update(available);
+    }
 }

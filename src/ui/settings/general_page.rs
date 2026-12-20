@@ -6,9 +6,7 @@ use crate::{
     platform,
 };
 
-#[cfg(target_os = "macos")]
-use super::toggle;
-use super::{Palette, SettingsView, ShortcutRecording, accent, group, section};
+use super::{Palette, SettingsView, ShortcutRecording, accent, group, section, toggle};
 
 impl SettingsView {
     pub(super) fn general(
@@ -145,6 +143,42 @@ impl SettingsView {
                         cx.notify();
                     },
                 )),
+            ),
+        );
+        #[cfg(target_os = "macos")]
+        let group = group.child(
+            section(
+                "Hold ⌘Q to quit",
+                "Prevent accidental quits from the history window.",
+                colors,
+            )
+            .child(
+                toggle("hold-to-quit", settings.hold_to_quit, colors).on_click(cx.listener(
+                    |_, _, _, cx| {
+                        let settings = cx.global_mut::<Settings>();
+                        settings.hold_to_quit = !settings.hold_to_quit;
+                        cx.notify();
+                    },
+                )),
+            ),
+        );
+        let group = group.child(
+            section(
+                "Show history preview",
+                "Show the preview pane beside the history list.",
+                colors,
+            )
+            .child(
+                toggle(
+                    "show-history-preview",
+                    settings.show_history_preview,
+                    colors,
+                )
+                .on_click(cx.listener(|_, _, _, cx| {
+                    let settings = cx.global_mut::<Settings>();
+                    settings.show_history_preview = !settings.show_history_preview;
+                    cx.notify();
+                })),
             ),
         );
         group

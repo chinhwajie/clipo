@@ -2,6 +2,7 @@ mod capture_page;
 mod general_page;
 mod icons;
 mod storage_page;
+mod updates_page;
 
 use gpui::{
     Context, Div, FocusHandle, IntoElement, KeyDownEvent, Render, Window, div, prelude::*, px,
@@ -15,6 +16,7 @@ use super::{
         CloseWindow, RECORDING_KEY_CONTEXT, SETTINGS_KEY_CONTEXT, change_history_shortcut,
     },
     theme::{self, Palette, observe_system_appearance},
+    updates::UpdateStatus,
 };
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -37,6 +39,7 @@ enum Section {
     General,
     Capture,
     Storage,
+    Updates,
 }
 
 impl Section {
@@ -45,6 +48,7 @@ impl Section {
             Self::General => "General",
             Self::Capture => "Capture",
             Self::Storage => "Storage",
+            Self::Updates => "Updates",
         }
     }
 }
@@ -62,6 +66,8 @@ pub(super) struct SettingsView {
 impl SettingsView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         observe_system_appearance(window, cx);
+        cx.observe_global::<UpdateStatus>(|_, cx| cx.notify())
+            .detach();
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         cx.observe_global::<HistoryService>(|_, cx| cx.notify())
@@ -196,7 +202,12 @@ impl Render for SettingsView {
                             .child("Clipo"),
                     ),
             );
-        for page in [Section::General, Section::Capture, Section::Storage] {
+        for page in [
+            Section::General,
+            Section::Capture,
+            Section::Storage,
+            Section::Updates,
+        ] {
             let active = self.section == page;
             sidebar = sidebar.child(
                 div()
@@ -240,6 +251,7 @@ impl Render for SettingsView {
                 self.storage(&settings, colors, cx),
                 "Lowering a saved limit removes the oldest items immediately.",
             ),
+            Section::Updates => (self.updates(&settings, colors, cx), ""),
         };
         let warning = self
             .error
@@ -260,7 +272,9 @@ impl Render for SettingsView {
                     .child(self.section.title()),
             )
             .child(body)
-            .child(note(caption, colors))
+            .when(!caption.is_empty(), |content| {
+                content.child(note(caption, colors))
+            })
             .when_some(warning, |body, message| {
                 body.child(note(message, colors).text_color(gpui::rgb(0xd8743b)))
             });
@@ -285,7 +299,11 @@ impl Render for SettingsView {
     }
 }
 
-fn section(title: &'static str, description: &'static str, colors: Palette) -> Div {
+fn section(
+    title: &'static str,
+    description: impl Into<gpui::SharedString>,
+    colors: Palette,
+) -> Div {
     div()
         .flex()
         .items_center()
@@ -308,7 +326,7 @@ fn section(title: &'static str, description: &'static str, colors: Palette) -> D
                         .text_size(px(12.))
                         .line_height(px(16.))
                         .text_color(colors.muted)
-                        .child(description),
+                        .child(description.into()),
                 ),
         )
 }

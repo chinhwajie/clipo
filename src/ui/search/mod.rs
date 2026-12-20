@@ -22,6 +22,8 @@ pub(super) use native::SearchField;
 pub(super) enum SearchCommand {
     Previous,
     Next,
+    ShowPreview,
+    HidePreview,
     Copy,
     Cancel,
 }
@@ -33,6 +35,14 @@ impl SearchCommand {
             "down" => Some(Self::Next),
             "enter" => Some(Self::Copy),
             "escape" => Some(Self::Cancel),
+            _ => None,
+        }
+    }
+
+    pub fn preview_from_key(key: &str) -> Option<Self> {
+        match key {
+            "left" => Some(Self::HidePreview),
+            "right" => Some(Self::ShowPreview),
             _ => None,
         }
     }

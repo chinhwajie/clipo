@@ -41,6 +41,16 @@ pub(super) fn icon(section: Section, color: Rgba) -> impl IntoElement {
                     line(&[(5., 13.), (2., 13.), (2., 10.)]);
                     line(&[(6., 8.), (10., 8.)]);
                 }
+                Section::Updates => {
+                    line(&[(11., 2.5), (13.5, 5.), (11., 5.)]);
+                    line(&[(5., 13.5), (2.5, 11.), (5., 11.)]);
+                    path.move_to(at(3., 7.));
+                    path.curve_to(at(8., 3.), at(4.5, 3.));
+                    path.curve_to(at(13.5, 5.), at(11.5, 3.));
+                    path.move_to(at(13., 9.));
+                    path.curve_to(at(8., 13.), at(11.5, 13.));
+                    path.curve_to(at(2.5, 11.), at(4.5, 13.));
+                }
                 Section::Storage => {
                     line(&[(2., 8.5), (4.5, 4.), (11.5, 4.), (14., 8.5)]);
                     line(&[(5., 10.5), (6., 10.5)]);

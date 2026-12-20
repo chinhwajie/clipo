@@ -6,9 +6,13 @@ use gpui::{
 use crate::core::history::EntryKind;
 
 use super::HistoryPanel;
-use crate::ui::{components::button, theme::Palette, window_manager::HistoryLayout};
+use crate::ui::{
+    components::button,
+    theme::Palette,
+    window_manager::{history_geometry, update_history_geometry},
+};
 
-const DIVIDER_WIDTH: f32 = 7.;
+use super::geometry::{DIVIDER_WIDTH, panes, split_for_width};
 
 struct DividerDrag;
 
@@ -18,15 +22,6 @@ impl Render for DividerDrag {
     }
 }
 
-fn divider_position(width: Pixels, fraction: f32) -> (Pixels, Pixels) {
-    let available = (width - px(DIVIDER_WIDTH)).max(px(0.));
-    let min_pane = px(128.).min(available * 0.5);
-    (
-        (available * fraction).clamp(min_pane, available - min_pane),
-        available,
-    )
-}
-
 impl HistoryPanel {
     pub(super) fn render_history(
         &self,
@@ -34,7 +29,24 @@ impl HistoryPanel {
         colors: Palette,
         cx: &mut Context<Self>,
     ) -> Div {
-        let (left, available) = divider_position(width, cx.global::<HistoryLayout>().left_fraction);
+        let (list_width, preview_width) = if let Some(resize) = &self.preview_resize_pending {
+            // Lay out both panes immediately. The viewport clips the right pane
+            // until the native window has room to display it.
+            let frame_width = if self.show_preview {
+                resize.target_width
+            } else {
+                width
+            };
+            (
+                resize.list_width,
+                frame_width - resize.list_width - px(DIVIDER_WIDTH),
+            )
+        } else if self.show_preview {
+            let (left, available) = panes(width, history_geometry(cx).split_permille);
+            (left, available - left)
+        } else {
+            (width, px(0.))
+        };
         let total = self.results.len();
         let entity = cx.entity();
         let list = uniform_list("history", total, move |range, _, cx| {
@@ -121,6 +133,11 @@ impl HistoryPanel {
         .min_h_0()
         .w_full();
 
+        #[cfg(target_os = "macos")]
+        let confirming_quit = self.quit_confirmation.is_some();
+        #[cfg(not(target_os = "macos"))]
+        let confirming_quit = false;
+
         div()
             .flex()
             .flex_col()
@@ -131,11 +148,13 @@ impl HistoryPanel {
                     .flex()
                     .flex_1()
                     .min_h_0()
+                    .overflow_hidden()
                     .child(
                         div()
                             .flex()
                             .flex_col()
-                            .flex_1()
+                            .flex_none()
+                            .w(list_width)
                             .min_w_0()
                             .min_h_0()
                             .p_1()
@@ -166,8 +185,10 @@ impl HistoryPanel {
                                 )
                             }),
                     )
-                    .child(self.divider(colors, cx))
-                    .child(self.preview(available - left, colors)),
+                    .when(preview_width > px(0.), |row| {
+                        row.child(self.divider(colors, cx))
+                            .child(self.preview(preview_width, colors))
+                    }),
             )
             .child(
                 div()
@@ -181,7 +202,9 @@ impl HistoryPanel {
                     .border_color(colors.border)
                     .text_xs()
                     .text_color(colors.muted)
-                    .child(div().min_w_0().truncate().child(if self.copying {
+                    .child(div().min_w_0().truncate().child(if confirming_quit {
+                        "Hold ⌘Q to quit…".to_owned()
+                    } else if self.copying {
                         "Copying…".to_owned()
                     } else if let Some(message) = self.message.or(self.warning) {
                         message.to_owned()
@@ -252,6 +275,36 @@ impl HistoryPanel {
             })
     }
 
+    pub(super) fn preview_toggle(&self, colors: Palette, cx: &mut Context<Self>) -> Stateful<Div> {
+        let visible = self.show_preview;
+        div()
+            .id("toggle-history-preview")
+            .aria_label(if visible {
+                "Hide preview"
+            } else {
+                "Show preview"
+            })
+            .size(px(28.))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(4.))
+            .cursor_pointer()
+            .hover(move |button| button.bg(colors.hover))
+            .child(preview_icon(
+                visible,
+                if visible { colors.text } else { colors.muted },
+            ))
+            .on_click(cx.listener(|view, _, window, cx| {
+                let visible = !view.show_preview;
+                cx.global_mut::<crate::core::settings::Settings>()
+                    .show_history_preview = visible;
+                view.set_preview(visible, window, cx);
+                view.focus_search(window, cx);
+            }))
+    }
+
     fn divider(&self, colors: Palette, cx: &mut Context<Self>) -> Stateful<Div> {
         div()
             .id("history-divider")
@@ -270,11 +323,10 @@ impl HistoryPanel {
                     if available <= px(0.) {
                         return;
                     }
-                    let fraction =
-                        (event.event.position.x.as_f32() - DIVIDER_WIDTH / 2.) / available.as_f32();
-                    let (left, _) = divider_position(width, fraction);
-                    cx.global_mut::<HistoryLayout>().left_fraction =
-                        left.as_f32() / available.as_f32();
+                    let mut geometry = history_geometry(cx);
+                    geometry.split_permille =
+                        split_for_width(width, event.event.position.x - px(DIVIDER_WIDTH / 2.));
+                    update_history_geometry(cx, geometry);
                     cx.notify();
                 }),
             )
@@ -350,6 +402,38 @@ impl HistoryPanel {
         }
         pane
     }
+}
+
+fn preview_icon(visible: bool, color: gpui::Rgba) -> impl IntoElement {
+    gpui::canvas(
+        |_, _, _| (),
+        move |bounds, _, window, _| {
+            let at = |x, y| bounds.origin + gpui::point(px(x), px(y));
+            let mut path = gpui::PathBuilder::stroke(px(1.3));
+            path.move_to(at(4., 3.));
+            path.line_to(at(14., 3.));
+            path.curve_to(at(16., 5.), at(16., 3.));
+            path.line_to(at(16., 13.));
+            path.curve_to(at(14., 15.), at(16., 15.));
+            path.line_to(at(4., 15.));
+            path.curve_to(at(2., 13.), at(2., 15.));
+            path.line_to(at(2., 5.));
+            path.curve_to(at(4., 3.), at(2., 3.));
+            path.close();
+            if visible {
+                path.move_to(at(11., 3.));
+                path.line_to(at(11., 15.));
+            } else {
+                path.move_to(at(10.5, 6.5));
+                path.line_to(at(13., 9.));
+                path.line_to(at(10.5, 11.5));
+            }
+            if let Ok(path) = path.build() {
+                window.paint_path(path, color);
+            }
+        },
+    )
+    .size(px(18.))
 }
 
 fn kind_display(kind: EntryKind) -> (&'static str, &'static str) {

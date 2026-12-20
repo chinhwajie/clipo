@@ -2,12 +2,24 @@ use gpui::{App, Global, KeyBinding, KeyBindingContextPredicate, actions};
 
 use crate::{core::settings::Settings, platform::desktop};
 
-actions!(clipo, [FocusSearch, OpenSettings, CloseWindow, Quit]);
+actions!(
+    clipo,
+    [
+        FocusSearch,
+        OpenSettings,
+        CloseWindow,
+        Quit,
+        OpenAbout,
+        CheckForUpdates
+    ]
+);
+#[cfg(target_os = "macos")]
+actions!(clipo, [QuitShortcut]);
 
 pub(super) const HISTORY_KEY_CONTEXT: &str = "Clipo";
 pub(super) const SETTINGS_KEY_CONTEXT: &str = "ClipoSettings";
 pub(super) const RECORDING_KEY_CONTEXT: &str = "ClipoRecording";
-const WINDOW_KEY_CONTEXT: &str = "Clipo || ClipoSettings";
+const WINDOW_KEY_CONTEXT: &str = "Clipo || ClipoSettings || ClipoAbout";
 
 impl Global for Settings {}
 
@@ -90,6 +102,10 @@ fn local_history_binding(shortcut: &str, cx: &App) -> Result<KeyBinding, String>
 
 fn install_base_keymap(history_binding: Option<KeyBinding>, cx: &mut App) {
     let (search, settings, close, quit) = base_shortcuts();
+    #[cfg(target_os = "macos")]
+    let quit = KeyBinding::new(quit, QuitShortcut, Some(WINDOW_KEY_CONTEXT));
+    #[cfg(not(target_os = "macos"))]
+    let quit = KeyBinding::new(quit, Quit, Some(WINDOW_KEY_CONTEXT));
     // Rebuild the app keymap so replacing or clearing a shortcut removes its
     // previous local binding as well.
     cx.clear_key_bindings();
@@ -98,7 +114,7 @@ fn install_base_keymap(history_binding: Option<KeyBinding>, cx: &mut App) {
             KeyBinding::new(search, FocusSearch, Some(HISTORY_KEY_CONTEXT)),
             KeyBinding::new(settings, OpenSettings, Some(WINDOW_KEY_CONTEXT)),
             KeyBinding::new(close, CloseWindow, Some(WINDOW_KEY_CONTEXT)),
-            KeyBinding::new(quit, Quit, Some(WINDOW_KEY_CONTEXT)),
+            quit,
         ]
         .into_iter()
         .chain(history_binding),

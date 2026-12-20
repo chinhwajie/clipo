@@ -14,7 +14,8 @@ use windows::{
             Controls::{EM_SETCUEBANNER, EM_SETMARGINS},
             Input::KeyboardAndMouse::{
                 GetActiveWindow, GetKeyState, SetFocus, VIRTUAL_KEY, VK_CONTROL, VK_DOWN,
-                VK_ESCAPE, VK_F, VK_MENU, VK_OEM_COMMA, VK_Q, VK_RETURN, VK_SHIFT, VK_UP, VK_W,
+                VK_ESCAPE, VK_F, VK_LEFT, VK_MENU, VK_OEM_COMMA, VK_Q, VK_RETURN, VK_RIGHT,
+                VK_SHIFT, VK_UP, VK_W,
             },
             Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
             WindowsAndMessaging::{
@@ -252,6 +253,13 @@ unsafe extern "system" fn edit_proc(
                 key if key == VK_DOWN.0 => Some(SearchCommand::Next),
                 key if key == VK_RETURN.0 => Some(SearchCommand::Copy),
                 key if key == VK_ESCAPE.0 => Some(SearchCommand::Cancel),
+                key if matches!(VIRTUAL_KEY(key), VK_LEFT | VK_RIGHT) && preview_arrows(hwnd) => {
+                    if key == VK_LEFT.0 {
+                        Some(SearchCommand::HidePreview)
+                    } else {
+                        Some(SearchCommand::ShowPreview)
+                    }
+                }
                 _ => None,
             };
             if let Some(command) = command {
@@ -280,6 +288,16 @@ unsafe extern "system" fn edit_proc(
     }
     // SAFETY: forward standard editing, mouse and IME messages to the native control.
     unsafe { DefSubclassProc(hwnd, message, wparam, lparam) }
+}
+
+fn preview_arrows(hwnd: HWND) -> bool {
+    // SAFETY: the EDIT handle and keyboard state belong to this UI thread.
+    unsafe {
+        GetWindowTextLengthW(hwnd) == 0
+            && [VK_CONTROL, VK_MENU, VK_SHIFT]
+                .into_iter()
+                .all(|key| GetKeyState(i32::from(key.0)) >= 0)
+    }
 }
 
 fn window_action(key: VIRTUAL_KEY) -> Option<Box<dyn Action>> {

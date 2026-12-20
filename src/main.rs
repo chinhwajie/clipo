@@ -9,7 +9,7 @@ mod ui;
 use gpui::{App, Menu, MenuItem, QuitMode};
 
 use platform::desktop::{self, DesktopEvent};
-use ui::{CloseWindow, FocusSearch, OpenSettings, Quit};
+use ui::{CheckForUpdates, CloseWindow, FocusSearch, OpenAbout, OpenSettings, Quit};
 
 fn main() {
     let Ok(root) = core::settings::file::data_directory() else {
@@ -38,6 +38,8 @@ fn main() {
                 cx.update(|cx| match event {
                     DesktopEvent::OpenHistory => ui::show_history(cx),
                     DesktopEvent::OpenSettings => ui::show_settings(cx),
+                    DesktopEvent::OpenAbout => ui::show_about(cx),
+                    DesktopEvent::CheckForUpdates => ui::check_for_updates(cx),
                     DesktopEvent::Quit => cx.quit(),
                     DesktopEvent::ShortcutPressed(id) if desktop::matches_shortcut(id, cx) => {
                         ui::show_history(cx);
@@ -53,11 +55,18 @@ fn main() {
         .detach();
         cx.on_action(|_: &FocusSearch, cx| cx.defer(ui::show_history));
         cx.on_action(|_: &OpenSettings, cx| cx.defer(ui::show_settings));
+        cx.on_action(|_: &OpenAbout, cx| cx.defer(ui::show_about));
+        cx.on_action(|_: &CheckForUpdates, cx| cx.defer(ui::check_for_updates));
         cx.on_action(|_: &Quit, cx| cx.quit());
+        #[cfg(target_os = "macos")]
+        cx.on_action(|_: &ui::QuitShortcut, cx| cx.defer(ui::quit_from_shortcut));
 
         if cfg!(target_os = "macos") {
             cx.set_menus([
                 Menu::new("Clipo").items([
+                    MenuItem::action("About Clipo", OpenAbout),
+                    MenuItem::action("Check for Updates…", CheckForUpdates),
+                    MenuItem::separator(),
                     MenuItem::action("Settings…", OpenSettings),
                     MenuItem::separator(),
                     MenuItem::action("Quit Clipo", Quit),

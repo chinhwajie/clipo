@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use gpui::{AsyncApp, Bounds, Pixels, Point, Size, Window, point, px, size};
+use gpui::{App, AsyncApp, Bounds, Pixels, Point, Size, Window, point, px, size};
 
 #[cfg(target_os = "linux")]
 mod linux;
@@ -101,6 +101,18 @@ fn beside_pointer(
 pub(crate) fn enable_history_resize(_window: &Window) {
     #[cfg(target_os = "macos")]
     macos::enable_resize(_window);
+}
+
+pub(crate) fn resize_history(window: &mut Window, width: Pixels, cx: &App) -> Pixels {
+    let width = window.display(cx).map_or(width, |display| {
+        width.min(display.visible_bounds().size.width)
+    });
+    #[cfg(target_os = "macos")]
+    if macos::resize_history(window, width, cx) {
+        return width;
+    }
+    window.resize(size(width, window.viewport_size().height));
+    width
 }
 
 #[cfg(test)]

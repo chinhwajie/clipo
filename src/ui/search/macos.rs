@@ -9,12 +9,12 @@ use objc2::{
     sel,
 };
 use objc2_app_kit::{
-    NSControl, NSControlTextEditingDelegate, NSSearchField, NSSearchFieldDelegate,
-    NSTextFieldDelegate, NSTextInputClient, NSTextView,
+    NSApplication, NSControl, NSControlTextEditingDelegate, NSEventModifierFlags, NSEventType,
+    NSSearchField, NSSearchFieldDelegate, NSTextFieldDelegate, NSTextInputClient, NSTextView,
 };
 use objc2_foundation::{NSNotification, NSString};
 
-use crate::ui::shortcuts::{CloseWindow, FocusSearch, OpenSettings, Quit};
+use crate::ui::shortcuts::{CloseWindow, FocusSearch, OpenSettings, QuitShortcut};
 
 use super::{SearchCommand, native::ControlEvent};
 
@@ -38,9 +38,10 @@ define_class!(
 
         #[unsafe(method(control:textView:doCommandBySelector:))]
         fn handle_command(&self, _: &NSControl, editor: &NSTextView, selector: Sel) -> bool {
-            history_command(selector).filter(|_| !editor.hasMarkedText()).is_some_and(|command| {
-                self.ivars().try_send(ControlEvent::Command(command)).is_ok()
-            })
+            !editor.hasMarkedText()
+                && history_command(selector).or_else(|| preview_command(editor)).is_some_and(|command| {
+                    self.ivars().try_send(ControlEvent::Command(command)).is_ok()
+                })
         }
     }
 
@@ -51,6 +52,26 @@ define_class!(
         }
     }
 );
+
+fn preview_command(editor: &NSTextView) -> Option<SearchCommand> {
+    if !editor.string().is_empty() {
+        return None;
+    }
+    let event = NSApplication::sharedApplication(MainThreadMarker::new()?).currentEvent()?;
+    let editing_modifiers = NSEventModifierFlags::Command
+        | NSEventModifierFlags::Control
+        | NSEventModifierFlags::Option
+        | NSEventModifierFlags::Shift;
+    if event.r#type() != NSEventType::KeyDown || event.modifierFlags().intersects(editing_modifiers)
+    {
+        return None;
+    }
+    match event.keyCode() {
+        123 => Some(SearchCommand::HidePreview),
+        124 => Some(SearchCommand::ShowPreview),
+        _ => None,
+    }
+}
 
 fn history_command(selector: Sel) -> Option<SearchCommand> {
     Some(if selector == sel!(moveUp:) {
@@ -113,7 +134,7 @@ impl Control {
         view.reserve_action::<FocusSearch>();
         view.reserve_action::<OpenSettings>();
         view.reserve_action::<CloseWindow>();
-        view.reserve_action::<Quit>();
+        view.reserve_action::<QuitShortcut>();
         Some(Self {
             view,
             field,

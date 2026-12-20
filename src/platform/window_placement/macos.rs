@@ -1,5 +1,6 @@
 use std::{ffi::c_void, ptr};
 
+use crate::platform::desktop::appkit_window;
 use accessibility_sys::{
     AXIsProcessTrusted, AXUIElementCopyAttributeValue, AXUIElementCopyParameterizedAttributeValue,
     AXUIElementCreateSystemWide, AXUIElementGetPid, AXUIElementGetTypeID,
@@ -11,10 +12,12 @@ use core_foundation::{
     base::{CFRange, CFType, CFTypeRef, TCFType},
     string::CFString,
 };
-use gpui::{Bounds, Pixels, Point, Window, point, px, size};
-use objc2::{MainThreadMarker, rc::Retained};
-use objc2_app_kit::{NSEvent, NSScreen, NSView, NSWindow, NSWindowButton, NSWindowStyleMask};
-use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use gpui::{App, Bounds, Pixels, Point, Window, point, px, size};
+use objc2::MainThreadMarker;
+use objc2_app_kit::{
+    NSEvent, NSScreen, NSViewLayerContentsPlacement, NSWindowButton, NSWindowStyleMask,
+};
+use objc2_quartz_core::{CAMetalLayer, CATransaction};
 
 use super::{beside_caret, beside_pointer};
 
@@ -190,13 +193,43 @@ pub(super) fn apply(window: &mut Window, pointer: Option<Point<Pixels>>, caret: 
     window.setFrame_display(frame, false);
 }
 
-fn appkit_window(window: &Window) -> Option<Retained<NSWindow>> {
-    let handle = HasWindowHandle::window_handle(window).ok()?;
-    let RawWindowHandle::AppKit(handle) = handle.as_raw() else {
-        return None;
+pub(super) fn resize_history(window: &Window, width: Pixels, cx: &App) -> bool {
+    let Some(window) = appkit_window(window) else {
+        return false;
     };
-    // GPUI lends its live NSView on the UI thread, and AppKit retains the window
-    // returned to the caller.
-    let view = unsafe { &*handle.ns_view.cast::<NSView>().as_ptr() };
-    view.window()
+    cx.foreground_executor()
+        .spawn(async move {
+            if !window.isVisible() {
+                return;
+            }
+            let mut frame = window.frame();
+            frame.size.width = f64::from(width.as_f32());
+            if let Some(screen) = window.screen() {
+                let area = screen.visibleFrame();
+                let rightmost = area.origin.x + (area.size.width - frame.size.width).max(0.);
+                frame.origin.x = frame.origin.x.clamp(area.origin.x, rightmost);
+            }
+            let drawing_surface = window.contentView().and_then(|content| {
+                content.subviews().iter().find_map(|view| {
+                    let layer = view.layer()?.downcast::<CAMetalLayer>().ok()?;
+                    Some((view, layer))
+                })
+            });
+            let Some((view, layer)) = drawing_surface else {
+                window.setFrame_display_animate(frame, true, false);
+                return;
+            };
+
+            // Keep the old drawable at its native size and give GPUI's layer
+            // delegate the new viewport before Core Animation publishes the resize.
+            CATransaction::begin();
+            CATransaction::setDisableActions(true);
+            view.setLayerContentsPlacement(NSViewLayerContentsPlacement::TopLeft);
+            window.setFrame_display_animate(frame, false, false);
+            layer.setNeedsDisplay();
+            layer.displayIfNeeded();
+            CATransaction::commit();
+        })
+        .detach();
+    true
 }
