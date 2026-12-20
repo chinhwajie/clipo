@@ -1,6 +1,6 @@
 use gpui::{Div, div, prelude::*, px};
 
-pub(super) fn render() -> impl Iterator<Item = Div> {
+pub(in crate::ui) fn render() -> impl Iterator<Item = Div> {
     use gpui::{CursorStyle, MouseButton, ResizeEdge};
 
     use ResizeEdge::*;

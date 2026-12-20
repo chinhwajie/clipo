@@ -1,7 +1,5 @@
 pub(super) mod geometry;
 mod layout;
-#[cfg(target_os = "linux")]
-mod linux_resize;
 #[cfg(target_os = "macos")]
 mod quit_confirmation;
 mod selection;
@@ -538,7 +536,7 @@ impl Render for HistoryPanel {
             },
         ));
         #[cfg(target_os = "linux")]
-        let history = history.children(linux_resize::render());
+        let history = history.children(super::linux_window::resize_edges());
         history
     }
 }

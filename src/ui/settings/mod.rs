@@ -278,7 +278,7 @@ impl Render for SettingsView {
             .when_some(warning, |body, message| {
                 body.child(note(message, colors).text_color(gpui::rgb(0xd8743b)))
             });
-        div()
+        let settings = div()
             .id("settings")
             .key_context(if self.recording.is_active() {
                 RECORDING_KEY_CONTEXT
@@ -295,7 +295,10 @@ impl Render for SettingsView {
             .text_size(px(13.))
             .line_height(px(18.))
             .child(sidebar)
-            .child(content)
+            .child(content);
+        #[cfg(target_os = "linux")]
+        let settings = super::linux_window::frame(window, "Clipo Settings", true, colors, settings);
+        settings
     }
 }
 

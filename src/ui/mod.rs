@@ -1,6 +1,8 @@
 mod about;
 mod components;
 mod history;
+#[cfg(target_os = "linux")]
+mod linux_window;
 mod search;
 mod settings;
 mod shortcuts;

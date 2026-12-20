@@ -44,7 +44,7 @@ impl Render for AboutView {
         let action = status.action();
         let can_check = status.can_check();
 
-        div()
+        let about = div()
             .key_context("ClipoAbout")
             .track_focus(&self.focus)
             .on_action(|_: &CloseWindow, window, _| window.remove_window())
@@ -120,6 +120,9 @@ impl Render for AboutView {
                             .text_color(colors.muted)
                             .on_click(|_, _, cx| cx.open_url(RELEASES_URL)),
                     ),
-            )
+            );
+        #[cfg(target_os = "linux")]
+        let about = super::linux_window::frame(window, "About Clipo", false, colors, about);
+        about
     }
 }

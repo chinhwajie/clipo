@@ -345,7 +345,12 @@ pub(crate) fn show_about(cx: &mut App) {
     }
     session.opening_about = true;
 
-    let bounds = Bounds::centered(None, size(px(362.), px(172.)), cx);
+    let height = if cfg!(target_os = "linux") {
+        208.
+    } else {
+        172.
+    };
+    let bounds = Bounds::centered(None, size(px(362.), px(height)), cx);
     let opening = cx.open_window(
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
