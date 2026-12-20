@@ -1,5 +1,8 @@
 use std::sync::Arc;
 
+#[cfg(target_os = "windows")]
+mod windows_menu;
+
 use super::desktop::DesktopCommand;
 use tray_icon::{
     Icon, TrayIcon, TrayIconBuilder,
@@ -13,6 +16,8 @@ const CHECK_UPDATES: &str = "clipo.check-updates";
 const QUIT: &str = "clipo.quit";
 
 pub(super) struct StatusMenu {
+    #[cfg(target_os = "windows")]
+    _theme: Option<windows_menu::MenuTheme>,
     _tray: TrayIcon,
     check_updates: MenuItem,
 }
@@ -57,7 +62,7 @@ pub(super) fn create(
         return None;
     }
 
-    let icon = match Icon::from_rgba(icon_pixels(), 20, 20) {
+    let icon = match status_icon() {
         Ok(icon) => icon,
         Err(error) => {
             eprintln!("Clipo could not create the status icon: {error}");
@@ -66,7 +71,7 @@ pub(super) fn create(
     };
     let builder = TrayIconBuilder::new()
         .with_id("clipo")
-        .with_menu(Box::new(menu))
+        .with_menu(Box::new(menu.clone()))
         .with_tooltip("Clipo")
         .with_menu_on_left_click(true);
     #[cfg(target_os = "macos")]
@@ -75,6 +80,8 @@ pub(super) fn create(
     let builder = builder.with_icon(icon);
     match builder.build() {
         Ok(tray) => Some(StatusMenu {
+            #[cfg(target_os = "windows")]
+            _theme: windows_menu::MenuTheme::attach(&tray, &menu),
             _tray: tray,
             check_updates,
         }),
@@ -85,7 +92,14 @@ pub(super) fn create(
     }
 }
 
-fn icon_pixels() -> Vec<u8> {
+#[cfg(target_os = "windows")]
+fn status_icon() -> Result<Icon, tray_icon::BadIcon> {
+    // Use the system's small-icon dimensions for the embedded tray resource.
+    Icon::from_resource(2, None)
+}
+
+#[cfg(not(target_os = "windows"))]
+fn status_icon() -> Result<Icon, tray_icon::BadIcon> {
     // The alpha mask separates the cards and keeps the slot readable in a
     // system-tinted status icon on both light and dark menu bars.
     let glyph = [
@@ -110,9 +124,10 @@ fn icon_pixels() -> Vec<u8> {
         "....................",
         "....................",
     ];
-    glyph
+    let pixels = glyph
         .into_iter()
         .flat_map(|row| row.bytes())
         .flat_map(|pixel| [113, 131, 164, if pixel == b'#' { 255 } else { 0 }])
-        .collect()
+        .collect();
+    Icon::from_rgba(pixels, 20, 20)
 }
