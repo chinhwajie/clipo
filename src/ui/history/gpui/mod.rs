@@ -22,7 +22,7 @@ use crate::{
 
 use super::{
     geometry,
-    results::{HistoryResults, preview_image},
+    results::{HistoryResults, PageArrival, preview_image},
 };
 
 use crate::ui::{
@@ -37,12 +37,14 @@ struct PreviewResize {
     _timeout: gpui::Task<()>,
 }
 
+const HISTORY_READ_FAILED: &str = "History read failed";
+
 pub(in crate::ui) struct HistoryPanel {
     previous_app: Option<ExternalApplication>,
     focus: FocusHandle,
     search: Entity<SearchField>,
     results: HistoryResults,
-    anchors: Vec<u64>,
+    page_arrival: Option<PageArrival>,
     checking: bool,
     pending: usize,
     warning: Option<&'static str>,
@@ -156,7 +158,7 @@ impl HistoryPanel {
             focus: cx.focus_handle(),
             search,
             results: HistoryResults::default(),
-            anchors: Vec::new(),
+            page_arrival: None,
             checking: false,
             pending: 0,
             warning: None,
@@ -180,7 +182,6 @@ impl HistoryPanel {
     }
 
     fn update_search(&mut self, query: String, cx: &mut Context<Self>) {
-        self.anchors.clear();
         self.results.clear();
         self.update_preview(cx);
         self.message = None;
@@ -192,26 +193,28 @@ impl HistoryPanel {
     }
 
     fn load_results(&mut self, query: String, cx: &mut Context<Self>) {
-        self.page_job = None;
         let history = cx.global::<HistoryService>().clone();
         let snapshot = history.snapshot();
         self.checking = snapshot.checking;
         self.pending = snapshot.pending;
         self.warning = snapshot.warning;
+        if query.is_empty() && self.results.matches_first_page(&snapshot.page) {
+            cx.notify();
+            return;
+        }
+        self.page_job = None;
+        self.page_arrival = None;
         let request = self.results.request(query.clone());
-        if self.anchors.is_empty() && query.is_empty() {
+        if query.is_empty() {
             self.apply_page(snapshot.page, cx);
             return;
         }
-        let before = self.anchors.last().copied().unwrap_or(i64::MAX as u64);
         let mode = self.search_mode;
         self.page_job = Some(cx.spawn(async move |view, cx| {
-            if !query.is_empty() {
-                cx.background_executor()
-                    .timer(Duration::from_millis(80))
-                    .await;
-            }
-            let page = history.page(before, query, mode).recv().await;
+            cx.background_executor()
+                .timer(Duration::from_millis(80))
+                .await;
+            let page = history.page(i64::MAX as u64, query, mode).recv().await;
             let _ = view.update(cx, |view, cx| {
                 if !view.results.complete(request) {
                     return;
@@ -219,7 +222,7 @@ impl HistoryPanel {
                 if let Ok(Ok(page)) = page {
                     view.apply_page(page, cx);
                 } else {
-                    view.message = Some("History read failed");
+                    view.message = Some(HISTORY_READ_FAILED);
                     cx.notify();
                 }
             });
@@ -241,27 +244,107 @@ impl HistoryPanel {
             && prior != Some(first_now)
             && self.results.selected_index() == Some(0)
         {
-            self.scroll.scroll_to_item(0, ScrollStrategy::Top);
+            self.scroll.scroll_to_item_strict(0, ScrollStrategy::Top);
         }
         self.update_preview(cx);
         cx.notify();
     }
 
-    fn change_page(&mut self, older: bool, cx: &mut Context<Self>) {
-        if self.results.searching() {
+    fn load_next_page(&mut self, arrival: Option<PageArrival>, cx: &mut Context<Self>) {
+        let Some(before) = self.results.rows().last().map(|entry| entry.copy_order) else {
             return;
+        };
+        let query = self.search.read(cx).query().to_owned();
+        if self.results.is_current(&query) && self.results.more() && arrival.is_some() {
+            self.page_arrival = arrival;
         }
-        if older
-            && self.results.more()
-            && let Some(last) = self.results.rows().last()
-        {
-            self.anchors.push(last.copy_order);
-        } else if older || self.anchors.pop().is_none() {
+        let Some(request) = self.results.request_more(&query) else {
             return;
-        }
-        self.results.clear();
+        };
         self.message = None;
-        self.refresh(cx);
+        let response = cx
+            .global::<HistoryService>()
+            .page(before, query, self.search_mode);
+        self.page_job = Some(cx.spawn(async move |view, cx| {
+            let page = response.recv().await;
+            let _ = view.update(cx, |view, cx| {
+                if !view.results.complete(request) {
+                    return;
+                }
+                let arrival = view.page_arrival.take();
+                match page {
+                    Ok(Ok(page)) => view.append_page(page, arrival, cx),
+                    _ => view.message = Some(HISTORY_READ_FAILED),
+                }
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    fn append_page(&mut self, page: Page, arrival: Option<PageArrival>, cx: &mut Context<Self>) {
+        let start = self.results.append(page);
+        match arrival {
+            Some(PageArrival::LastPage) if self.results.more() => self.load_next_page(arrival, cx),
+            Some(PageArrival::LastPage) => {
+                if let Some(index) = self.results.page_starts().last().copied() {
+                    self.select_and_scroll(index, ScrollStrategy::Top, cx);
+                }
+            }
+            Some(PageArrival::NextRow | PageArrival::NextPage) => {
+                if let Some(index) = start {
+                    let strategy = if arrival == Some(PageArrival::NextRow) {
+                        ScrollStrategy::Nearest
+                    } else {
+                        ScrollStrategy::Top
+                    };
+                    self.select_and_scroll(index, strategy, cx);
+                }
+            }
+            None => {}
+        }
+    }
+
+    fn select_and_scroll(
+        &mut self,
+        index: usize,
+        strategy: ScrollStrategy,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(entry) = self.results.rows().get(index)
+            && self.results.select(index, entry.id)
+        {
+            let page = self.results.page_index(index);
+            if strategy == ScrollStrategy::Top {
+                self.scroll.scroll_to_item_strict(index + page, strategy);
+            } else {
+                self.scroll.scroll_to_item(index + page + 1, strategy);
+            }
+            self.update_preview(cx);
+        }
+    }
+
+    fn current_page(&self) -> usize {
+        let scroll = self.scroll.0.borrow();
+        let top = -scroll.base_handle.offset().y;
+        let height = scroll.base_handle.bounds().size.height;
+        let row_height = px(layout::HISTORY_ROW_HEIGHT);
+        if let Some(index) = self.results.selected_index() {
+            let page = self.results.page_index(index);
+            let row_top = row_height * (index + page + 1);
+            if scroll.deferred_scroll_to_item.is_some()
+                || (row_top < top + height && row_top + row_height > top)
+            {
+                return page;
+            }
+        }
+        self.results
+            .page_starts()
+            .iter()
+            .enumerate()
+            .take_while(|&(page, &start)| row_height * (start + page) <= top)
+            .count()
+            .saturating_sub(1)
     }
 
     fn release_preview(&mut self, cx: &mut gpui::App) {
@@ -328,17 +411,19 @@ impl HistoryPanel {
         if let Some(id) = selected {
             let receiver = cx.global::<HistoryService>().thumbnail(id);
             self.preview_job = Some(cx.spawn(async move |view, cx| {
-                if let Ok(Ok(pixels)) = receiver.recv().await {
-                    let _ = view.update(cx, |view, cx| {
-                        if view.image_id == Some(id) {
+                let image = receiver.recv().await;
+                let _ = view.update(cx, |view, cx| {
+                    if view.image_id == Some(id) {
+                        if let Ok(Ok(pixels)) = image {
                             view.image =
                                 Some(Arc::new(gpui::RenderImage::new([image::Frame::new(
                                     pixels,
                                 )])));
-                            cx.notify();
                         }
-                    });
-                }
+                        view.preview_job = None;
+                        cx.notify();
+                    }
+                });
             }));
         }
     }
@@ -383,8 +468,7 @@ impl HistoryPanel {
         let history = cx.global::<HistoryService>();
         let latest = history.snapshot();
         if latest.checking
-            || (self.anchors.is_empty()
-                && self.results.query().is_empty()
+            || (self.results.query().is_empty()
                 && self.results.rows().first().map(|entry| entry.id)
                     != latest.page.rows.first().map(|e| e.id))
         {
@@ -447,23 +531,36 @@ impl HistoryPanel {
             SearchCommand::HidePreview => self.set_preview_preference(false, window, cx),
             SearchCommand::Previous | SearchCommand::Next => {
                 self.message = None;
+                self.page_arrival = None;
                 let down = matches!(command, SearchCommand::Next);
-                if down
-                    && self.results.more()
-                    && self.results.selected_index() == self.results.rows().len().checked_sub(1)
-                {
-                    self.change_page(true, cx);
-                } else if !down
-                    && !self.anchors.is_empty()
-                    && self.results.selected_index() == Some(0)
-                {
-                    self.change_page(false, cx);
+                if down && self.results.more() && self.results.at_end() {
+                    self.load_next_page(Some(PageArrival::NextRow), cx);
                 } else {
                     self.results.move_selection(if down { 1 } else { -1 });
                     if let Some(index) = self.results.selected_index() {
-                        self.scroll.scroll_to_item(index, ScrollStrategy::Nearest);
+                        self.select_and_scroll(index, ScrollStrategy::Nearest, cx);
                     }
-                    self.update_preview(cx);
+                }
+            }
+            SearchCommand::PreviousPage | SearchCommand::NextPage => {
+                self.message = None;
+                self.page_arrival = None;
+                let down = command == SearchCommand::NextPage;
+                if let Some(index) = self.results.page_target(self.current_page(), down) {
+                    self.select_and_scroll(index, ScrollStrategy::Top, cx);
+                } else if down {
+                    self.load_next_page(Some(PageArrival::NextPage), cx);
+                }
+            }
+            SearchCommand::FirstPage | SearchCommand::LastPage => {
+                self.message = None;
+                self.page_arrival = None;
+                if command == SearchCommand::FirstPage {
+                    self.select_and_scroll(0, ScrollStrategy::Top, cx);
+                } else if self.results.more() {
+                    self.load_next_page(Some(PageArrival::LastPage), cx);
+                } else if let Some(index) = self.results.page_starts().last().copied() {
+                    self.select_and_scroll(index, ScrollStrategy::Top, cx);
                 }
             }
             SearchCommand::Copy => self.copy_selected(window, cx),

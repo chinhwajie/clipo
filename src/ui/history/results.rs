@@ -1,9 +1,17 @@
 use crate::core::history::{EntryId, EntryKind, EntrySummary, Page};
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum PageArrival {
+    NextRow,
+    NextPage,
+    LastPage,
+}
+
 #[derive(Default)]
 pub(super) struct HistoryResults {
     query: String,
     rows: Vec<EntrySummary>,
+    page_starts: Vec<usize>,
     selected: Option<usize>,
     more: bool,
     request: u64,
@@ -20,6 +28,32 @@ impl HistoryResults {
         &self.rows
     }
 
+    pub fn page_starts(&self) -> &[usize] {
+        &self.page_starts
+    }
+
+    pub fn page_index(&self, row: usize) -> usize {
+        self.page_starts
+            .partition_point(|&start| start <= row)
+            .saturating_sub(1)
+    }
+
+    pub fn page_target(&self, page: usize, down: bool) -> Option<usize> {
+        let target = if down { page + 1 } else { page.checked_sub(1)? };
+        self.page_starts.get(target).copied()
+    }
+
+    pub fn matches_first_page(&self, page: &Page) -> bool {
+        let end = self.page_starts.get(1).copied().unwrap_or(self.rows.len());
+        self.is_current("")
+            && page.rows.len() == end
+            && page.more == (self.page_starts.len() > 1 || self.more)
+            && self.rows[..end]
+                .iter()
+                .zip(&page.rows)
+                .all(|(a, b)| a.id == b.id && a.copy_order == b.copy_order)
+    }
+
     pub fn more(&self) -> bool {
         self.more
     }
@@ -30,6 +64,7 @@ impl HistoryResults {
 
     pub fn clear(&mut self) {
         self.rows.clear();
+        self.page_starts.clear();
         self.selected = None;
         self.more = false;
         self.current = false;
@@ -41,7 +76,6 @@ impl HistoryResults {
         self.start_request()
     }
 
-    #[cfg(target_os = "linux")]
     pub fn request_more(&mut self, query: &str) -> Option<u64> {
         (self.is_current(query) && !self.searching && self.more).then(|| self.start_request())
     }
@@ -63,6 +97,10 @@ impl HistoryResults {
     pub fn replace(&mut self, page: Page, preferred: Option<EntryId>) {
         self.request += 1;
         self.rows = page.rows;
+        self.page_starts.clear();
+        if !self.rows.is_empty() {
+            self.page_starts.push(0);
+        }
         self.more = page.more;
         self.searching = false;
         self.current = true;
@@ -71,11 +109,17 @@ impl HistoryResults {
             .or_else(|| (!self.rows.is_empty()).then_some(0));
     }
 
-    #[cfg(target_os = "linux")]
-    pub fn append(&mut self, page: Page) {
+    pub fn append(&mut self, page: Page) -> Option<usize> {
+        let start = (!page.rows.is_empty()).then_some(self.rows.len());
+        self.page_starts.extend(start);
         self.rows.extend(page.rows);
         self.more = page.more;
         self.current = true;
+        start
+    }
+
+    pub fn at_end(&self) -> bool {
+        self.selected.is_some() && self.selected == self.rows.len().checked_sub(1)
     }
 
     pub fn selected_index(&self) -> Option<usize> {
@@ -108,7 +152,7 @@ impl HistoryResults {
     }
 
     pub fn copy_allowed(&self, query: &str, checking: bool, copying: bool) -> bool {
-        self.is_current(query) && !self.searching && !checking && !copying
+        self.is_current(query) && !checking && !copying
     }
 
     pub fn is_current(&self, query: &str) -> bool {
@@ -178,5 +222,35 @@ mod tests {
         results.replace(page(&[2]), None);
         assert!(!results.complete(search));
         assert!(results.copy_allowed("", false, false));
+    }
+
+    #[test]
+    fn appending_pages_preserves_selection_and_tracks_boundaries() {
+        let mut results = HistoryResults::default();
+        let first = Page {
+            more: true,
+            ..page(&[4, 3])
+        };
+        results.replace(
+            Page {
+                rows: first.rows.clone(),
+                more: first.more,
+            },
+            None,
+        );
+        results.move_selection(1);
+        let request = results.request_more("").unwrap();
+        assert!(results.copy_allowed("", false, false));
+        assert_eq!(results.request_more(""), None);
+        assert!(results.complete(request));
+        assert_eq!(results.append(page(&[2, 1])), Some(2));
+        assert_eq!(results.selected_index(), Some(1));
+        assert!(results.matches_first_page(&first));
+        assert_eq!(results.page_target(results.page_index(1), true), Some(2));
+        results.move_selection(1);
+        assert_eq!(results.page_target(results.page_index(2), false), Some(0));
+        assert_eq!(results.page_target(results.page_index(2), true), None);
+        results.clear();
+        assert!(results.page_starts().is_empty());
     }
 }

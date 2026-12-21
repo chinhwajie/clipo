@@ -5,12 +5,15 @@ use gpui::{
 
 use crate::core::history::EntryKind;
 
-use super::HistoryPanel;
-use crate::ui::{components::button, theme::Palette};
+use super::{HISTORY_READ_FAILED, HistoryPanel};
+#[cfg(not(target_os = "macos"))]
+use crate::ui::components::button;
+use crate::ui::theme::Palette;
 
 use crate::ui::history::geometry::{self, DIVIDER_WIDTH, panes, split_for_width};
 
 const HISTORY_HEADER_CONTROL_SIZE: f32 = 28.;
+pub(super) const HISTORY_ROW_HEIGHT: f32 = 25.;
 
 struct DividerDrag;
 
@@ -51,10 +54,56 @@ impl HistoryPanel {
         #[cfg(not(target_os = "windows"))]
         let shortcut_hint = "↑ ↓ Navigate  ·  ↵ Copy";
         let entity = cx.entity();
-        let list = uniform_list("history", total, move |range, _, cx| {
+        let list_count = total + self.results.page_starts().len();
+        let list = uniform_list("history", list_count, move |range, window, cx| {
             let view = entity.read(cx);
+            if range.end == list_count
+                && view.results.more()
+                && !view.results.searching()
+                && view.message != Some(HISTORY_READ_FAILED)
+            {
+                let entity = entity.downgrade();
+                let before = view.results.rows().last().map(|entry| entry.copy_order);
+                window.on_next_frame(move |_, cx| {
+                    let _ = entity.update(cx, |view, cx| {
+                        if view.results.rows().last().map(|entry| entry.copy_order) == before
+                            && view.message != Some(HISTORY_READ_FAILED)
+                        {
+                            view.load_next_page(None, cx);
+                        }
+                    });
+                });
+            }
+            let mut headers = view
+                .results
+                .page_starts()
+                .iter()
+                .enumerate()
+                .map(|(page, &start)| (start + page, page + 1))
+                .peekable();
+            let mut preceding_headers = 0;
             range
                 .filter_map(|index| {
+                    while headers.peek().is_some_and(|&(header, _)| header < index) {
+                        headers.next();
+                        preceding_headers += 1;
+                    }
+                    if let Some(&(header, page)) = headers.peek()
+                        && header == index
+                    {
+                        return Some(
+                            div()
+                                .id(("history-page", page))
+                                .h(px(HISTORY_ROW_HEIGHT))
+                                .px_2()
+                                .flex()
+                                .items_center()
+                                .text_size(px(10.))
+                                .text_color(colors.muted)
+                                .child(format!("Page {page}")),
+                        );
+                    }
+                    let index = index - preceding_headers;
                     let entry = view.results.rows().get(index)?;
                     let id = entry.id;
                     let (_, icon) = kind_display(entry.kind);
@@ -64,7 +113,7 @@ impl HistoryPanel {
                     Some(
                         div()
                             .id(("history-row", id.0))
-                            .h(px(25.))
+                            .h(px(HISTORY_ROW_HEIGHT))
                             .w_full()
                             .min_w_0()
                             .flex()
@@ -84,6 +133,7 @@ impl HistoryPanel {
                             .on_click(move |_, _, cx| {
                                 let _ = entity.update(cx, |view, cx| {
                                     if view.results.select(index, id) {
+                                        view.page_arrival = None;
                                         view.message = None;
                                         view.update_preview(cx);
                                         cx.notify();
@@ -212,6 +262,8 @@ impl HistoryPanel {
                         message.to_owned()
                     } else if self.pending > 0 {
                         format!("Saving {}…", self.pending)
+                    } else if self.results.searching() && self.results.more() {
+                        "Loading more…".to_owned()
                     } else if self.results.searching() {
                         "Searching…".to_owned()
                     } else if total == 1 {
@@ -226,19 +278,6 @@ impl HistoryPanel {
                             }
                         )
                     }))
-                    .when(!self.anchors.is_empty(), |bar| {
-                        bar.child(
-                            button("newer", "‹ Newer", false, colors).on_click(
-                                cx.listener(|view, _, _, cx| view.change_page(false, cx)),
-                            ),
-                        )
-                    })
-                    .when(self.results.more(), |bar| {
-                        bar.child(
-                            button("older", "Older ›", false, colors)
-                                .on_click(cx.listener(|view, _, _, cx| view.change_page(true, cx))),
-                        )
-                    })
                     .child(shortcut_hint),
             )
     }
@@ -365,9 +404,13 @@ impl HistoryPanel {
                             .object_fit(gpui::ObjectFit::Contain),
                     )
                 })
-                .child(SharedString::from(entry.preview.clone()))
-                .when(entry.preview_truncated, |preview| {
-                    preview.child(div().text_color(colors.muted).child("Preview shortened"))
+                .when(self.preview_job.is_none(), |pane| {
+                    pane.child(SharedString::from(entry.preview.clone())).when(
+                        entry.preview_truncated,
+                        |preview| {
+                            preview.child(div().text_color(colors.muted).child("Preview shortened"))
+                        },
+                    )
                 });
             (
                 content.into_any_element(),

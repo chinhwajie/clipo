@@ -19,13 +19,7 @@ use crate::ui::{
     window::WindowId,
 };
 
-use super::results::{HistoryResults, preview_image};
-
-#[derive(PartialEq, Eq)]
-struct SnapshotKey {
-    rows: Vec<(EntryId, u64)>,
-    more: bool,
-}
+use super::results::{HistoryResults, PageArrival, preview_image};
 
 struct Panel {
     window: glib::WeakRef<adw::ApplicationWindow>,
@@ -33,7 +27,7 @@ struct Panel {
     layout: Rc<Cell<HistoryGeometry>>,
     search: gtk::SearchEntry,
     list: gtk::ListBox,
-    more: gtk::Button,
+    list_scroll: gtk::ScrolledWindow,
     status: gtk::Label,
     paned: gtk::Paned,
     list_pane: adw::Clamp,
@@ -46,7 +40,7 @@ struct Panel {
     preview_resize: Cell<Option<PreviewResize>>,
     mode: Cell<SearchMode>,
     copying: Cell<bool>,
-    snapshot_key: RefCell<Option<SnapshotKey>>,
+    page_arrival: Cell<Option<PageArrival>>,
 }
 
 #[derive(Clone, Copy)]
@@ -95,9 +89,6 @@ pub(in crate::ui) fn show(cx: &mut App) {
         .build();
     let left = gtk::Box::new(gtk::Orientation::Vertical, 0);
     left.append(&list_scroll);
-    let more = gtk::Button::with_label("Load More");
-    more.set_visible(false);
-    left.append(&more);
     let status = gtk::Label::builder().wrap(true).build();
     status.add_css_class("dim-label");
     left.append(&status);
@@ -116,8 +107,8 @@ pub(in crate::ui) fn show(cx: &mut App) {
     preview_content.set_margin_bottom(8);
     preview_content.set_margin_start(10);
     preview_content.set_margin_end(10);
-    preview_content.append(&text);
     preview_content.append(&picture);
+    preview_content.append(&text);
     let preview = gtk::ScrolledWindow::builder()
         .min_content_width(128)
         .child(&preview_content)
@@ -145,7 +136,7 @@ pub(in crate::ui) fn show(cx: &mut App) {
         layout: geometry::shared(cx),
         search,
         list,
-        more,
+        list_scroll,
         status,
         paned,
         list_pane,
@@ -158,7 +149,7 @@ pub(in crate::ui) fn show(cx: &mut App) {
         preview_resize: Cell::new(None),
         mode: Cell::new(settings.search_mode),
         copying: Cell::new(false),
-        snapshot_key: RefCell::default(),
+        page_arrival: Cell::new(None),
     });
     let view = Rc::downgrade(&state);
     state.search.connect_search_changed(move |_| {
@@ -175,6 +166,7 @@ pub(in crate::ui) fn show(cx: &mut App) {
     let view = Rc::downgrade(&state);
     state.list.connect_row_selected(move |_, row| {
         if let Some(state) = view.upgrade().filter(|state| !state.rebuilding_list.get()) {
+            state.page_arrival.set(None);
             if let Some((index, entry)) = state.entry(row) {
                 state.results.borrow_mut().select(index, entry.id);
             } else {
@@ -190,11 +182,25 @@ pub(in crate::ui) fn show(cx: &mut App) {
         }
     });
     let view = Rc::downgrade(&state);
-    state.more.connect_clicked(move |_| {
-        if let Some(state) = view.upgrade() {
+    state.list_scroll.connect_edge_reached(move |_, edge| {
+        if edge == gtk::PositionType::Bottom
+            && let Some(state) = view.upgrade().filter(|state| !state.rebuilding_list.get())
+        {
             state.query(true);
         }
     });
+    let view = Rc::downgrade(&state);
+    state
+        .list_scroll
+        .vadjustment()
+        .connect_value_changed(move |adjustment| {
+            if adjustment.value() > 0.
+                && adjustment.upper() - adjustment.page_size() - adjustment.value() <= 1.
+                && let Some(state) = view.upgrade().filter(|state| !state.rebuilding_list.get())
+            {
+                state.query(true);
+            }
+        });
 
     let keyboard = gtk::EventControllerKey::new();
     keyboard.set_propagation_phase(gtk::PropagationPhase::Capture);
@@ -204,11 +210,16 @@ pub(in crate::ui) fn show(cx: &mut App) {
         let Some(state) = view.upgrade() else {
             return glib::Propagation::Proceed;
         };
-        let search_focused = state
+        let focused = state
             .window
             .upgrade()
-            .and_then(|window| gtk::prelude::GtkWindowExt::focus(&window))
-            .is_some_and(|focus| focus.is_ancestor(&state.search) || focus == state.search);
+            .and_then(|window| gtk::prelude::GtkWindowExt::focus(&window));
+        let navigating = focused.is_some_and(|focus| {
+            focus.is_ancestor(&state.search)
+                || focus == state.search
+                || focus.is_ancestor(&state.list)
+                || focus == state.list
+        });
         if key == gdk::Key::f && modifiers.contains(gdk::ModifierType::CONTROL_MASK) {
             state.search.grab_focus();
             return glib::Propagation::Stop;
@@ -220,25 +231,61 @@ pub(in crate::ui) fn show(cx: &mut App) {
             gdk::Key::Right => HistoryKey::Right,
             _ => return glib::Propagation::Proceed,
         };
+        let editing_modifiers = modifiers.intersection(
+            gdk::ModifierType::ALT_MASK
+                | gdk::ModifierType::CONTROL_MASK
+                | gdk::ModifierType::SHIFT_MASK
+                | gdk::ModifierType::META_MASK
+                | gdk::ModifierType::SUPER_MASK,
+        );
         match key.command(|| EditorState {
             has_text: !state.search.text().is_empty(),
             modified: !modifiers.is_empty(),
+            page_modifier: editing_modifiers == gdk::ModifierType::ALT_MASK,
+            boundary_modifier: editing_modifiers == gdk::ModifierType::CONTROL_MASK,
         }) {
-            Some(command @ (SearchCommand::Next | SearchCommand::Previous)) if search_focused => {
+            Some(command @ (SearchCommand::Next | SearchCommand::Previous)) if navigating => {
+                state.page_arrival.set(None);
+                let down = command == SearchCommand::Next;
+                let load_more = {
+                    let results = state.results.borrow();
+                    down && results.more() && results.at_end()
+                };
+                if load_more {
+                    state.page_arrival.set(Some(PageArrival::NextRow));
+                    state.query(true);
+                    return glib::Propagation::Stop;
+                }
                 let target = {
                     let mut results = state.results.borrow_mut();
-                    results.move_selection(if command == SearchCommand::Next {
-                        1
-                    } else {
-                        -1
-                    });
+                    results.move_selection(if down { 1 } else { -1 });
                     results.selected_index()
                 };
-                if let Some(row) = target.and_then(|index| state.list.row_at_index(index as i32)) {
-                    state.list.select_row(Some(&row));
-                    row.grab_focus();
+                if let Some(index) = target {
+                    state.focus_row(index);
                 }
             }
+            Some(command @ (SearchCommand::NextPage | SearchCommand::PreviousPage)) => {
+                state.page_arrival.set(None);
+                let down = command == SearchCommand::NextPage;
+                let page = state.current_page();
+                let (target, more) = {
+                    let results = state.results.borrow();
+                    (results.page_target(page, down), results.more())
+                };
+                if let Some(index) = target {
+                    state.focus_row(index);
+                } else if down && more {
+                    state.page_arrival.set(Some(PageArrival::NextPage));
+                    state.query(true);
+                }
+            }
+            Some(SearchCommand::FirstPage) => {
+                state.page_arrival.set(None);
+                state.focus_row(0);
+                state.list_scroll.vadjustment().set_value(0.);
+            }
+            Some(SearchCommand::LastPage) => state.jump_to_last_page(),
             Some(command @ (SearchCommand::ShowPreview | SearchCommand::HidePreview)) => {
                 if let Some(toggle) = toggle_ref.upgrade() {
                     toggle.set_active(command == SearchCommand::ShowPreview);
@@ -348,25 +395,13 @@ impl Panel {
             self.status.set_label("");
         }
         if self.search.text().is_empty() {
-            let key = SnapshotKey {
-                rows: snapshot
-                    .page
-                    .rows
-                    .iter()
-                    .map(|entry| (entry.id, entry.copy_order))
-                    .collect(),
-                more: snapshot.page.more,
-            };
-            if self.snapshot_key.borrow().as_ref() == Some(&key)
-                && self.results.borrow().is_current("")
-            {
+            if self.results.borrow().matches_first_page(&snapshot.page) {
                 return;
             }
-            self.snapshot_key.replace(Some(key));
+            self.page_arrival.set(None);
             self.results.borrow_mut().request(String::new());
             self.apply(snapshot.page, false);
         } else {
-            self.snapshot_key.replace(None);
             self.query(false);
         }
     }
@@ -387,10 +422,10 @@ impl Panel {
                         .map_or(i64::MAX as u64, |entry| entry.copy_order),
                 )
             } else {
+                self.page_arrival.set(None);
                 (results.request(query.clone()), i64::MAX as u64)
             }
         };
-        self.more.set_sensitive(false);
         let result = self.history.page(before, query, self.mode.get());
         let view = Rc::downgrade(self);
         glib::MainContext::default().spawn_local(async move {
@@ -401,11 +436,10 @@ impl Panel {
             if !view.results.borrow_mut().complete(request) {
                 return;
             }
-            view.more.set_sensitive(true);
             match result {
                 Ok(Ok(page)) => view.apply(page, append),
                 _ => {
-                    view.more.set_visible(append);
+                    view.page_arrival.set(None);
                     view.status.set_label("Could not load clipboard history.");
                 }
             }
@@ -421,18 +455,14 @@ impl Panel {
         let selected = self
             .entry(self.list.selected_row().as_ref())
             .map(|(_, entry)| entry.id);
-        let (target, more, empty) = {
+        let (target, empty) = {
             let mut results = self.results.borrow_mut();
             if append {
                 results.append(page);
             } else {
                 results.replace(page, selected);
             }
-            (
-                results.selected_index(),
-                results.more(),
-                results.rows().is_empty(),
-            )
+            (results.selected_index(), results.rows().is_empty())
         };
 
         self.rebuilding_list.set(true);
@@ -441,7 +471,8 @@ impl Panel {
                 self.list.remove(&row);
             }
         }
-        for entry in &self.results.borrow().rows()[start..] {
+        let results = self.results.borrow();
+        for (index, entry) in results.rows().iter().enumerate().skip(start) {
             let icon = match entry.kind {
                 EntryKind::Text => "text-x-generic-symbolic",
                 EntryKind::Link => "insert-link-symbolic",
@@ -463,15 +494,36 @@ impl Panel {
             );
             row.set_child(Some(&content));
             self.list.append(&row);
+            if let Ok(page) = results.page_starts().binary_search(&index) {
+                let label = gtk::Label::new(Some(&format!("Page {}", page + 1)));
+                label.set_xalign(0.);
+                label.set_margin_start(8);
+                label.set_margin_top(4);
+                label.set_margin_bottom(4);
+                label.add_css_class("caption");
+                label.add_css_class("dim-label");
+                row.set_header(Some(&label));
+            }
         }
+        let appended_rows = results.rows().len() > start;
+        drop(results);
         self.rebuilding_list.set(false);
         if !append {
             let row = target.and_then(|index| self.list.row_at_index(index as i32));
             self.list.select_row(row.as_ref());
             self.show_preview(row.as_ref());
+            if target == Some(0) {
+                self.list_scroll.vadjustment().set_value(0.);
+            }
+        } else {
+            match self.page_arrival.take() {
+                Some(PageArrival::LastPage) => self.jump_to_last_page(),
+                Some(PageArrival::NextRow | PageArrival::NextPage) if appended_rows => {
+                    self.focus_row(start);
+                }
+                _ => {}
+            }
         }
-        self.more.set_visible(more);
-        self.more.set_sensitive(true);
         if empty && self.status.label().is_empty() {
             self.status.set_label(if self.search.text().is_empty() {
                 "No clipboard history yet."
@@ -479,6 +531,51 @@ impl Panel {
                 "No matching copies."
             });
         }
+    }
+
+    fn jump_to_last_page(self: &Rc<Self>) {
+        let (more, last) = {
+            let results = self.results.borrow();
+            (results.more(), results.page_starts().last().copied())
+        };
+        if more {
+            self.page_arrival.set(Some(PageArrival::LastPage));
+            self.query(true);
+        } else if let Some(index) = last {
+            self.focus_row(index);
+        }
+    }
+
+    fn focus_row(&self, index: usize) {
+        if let Some(row) = self.list.row_at_index(index as i32) {
+            self.list.select_row(Some(&row));
+            row.grab_focus();
+        }
+    }
+
+    fn current_page(&self) -> usize {
+        let scroll = self.list_scroll.vadjustment();
+        let top = scroll.value();
+        let results = self.results.borrow();
+        if let Some(row) = self.list.selected_row() {
+            let bounds = row.allocation();
+            if f64::from(bounds.y()) < top + scroll.page_size()
+                && f64::from(bounds.y() + bounds.height()) > top
+            {
+                return results.page_index(row.index() as usize);
+            }
+        }
+        results
+            .page_starts()
+            .iter()
+            .take_while(|&&start| {
+                self.list
+                    .row_at_index(start as i32)
+                    .and_then(|row| row.header())
+                    .is_some_and(|header| f64::from(header.allocation().y()) <= top)
+            })
+            .count()
+            .saturating_sub(1)
     }
 
     fn entry(&self, row: Option<&gtk::ListBoxRow>) -> Option<(usize, EntrySummary)> {
@@ -583,31 +680,33 @@ impl Panel {
             self.text.set_label("");
             return;
         };
-        self.text.set_label(&entry.preview);
         let Some(image_id) = preview_image(Some(&entry), self.preview_target()) else {
+            self.text.set_label(&entry.preview);
             return;
         };
+        self.text.set_label("");
         let result = self.history.thumbnail(image_id);
         let view = Rc::downgrade(self);
         glib::MainContext::default().spawn_local(async move {
-            let Ok(Ok(image)) = result.recv().await else {
-                return;
-            };
+            let image = result.recv().await;
             if let Some(view) = view
                 .upgrade()
                 .filter(|view| view.current_preview.get() == id)
             {
-                let (width, height) = image.dimensions();
-                let bytes = glib::Bytes::from_owned(image.into_raw());
-                let texture = gdk::MemoryTexture::new(
-                    width as i32,
-                    height as i32,
-                    gdk::MemoryFormat::R8g8b8a8,
-                    &bytes,
-                    width as usize * 4,
-                );
-                view.picture.set_paintable(Some(&texture));
-                view.picture.set_visible(true);
+                if let Ok(Ok(image)) = image {
+                    let (width, height) = image.dimensions();
+                    let bytes = glib::Bytes::from_owned(image.into_raw());
+                    let texture = gdk::MemoryTexture::new(
+                        width as i32,
+                        height as i32,
+                        gdk::MemoryFormat::R8g8b8a8,
+                        &bytes,
+                        width as usize * 4,
+                    );
+                    view.picture.set_paintable(Some(&texture));
+                    view.picture.set_visible(true);
+                }
+                view.text.set_label(&entry.preview);
             }
         });
     }

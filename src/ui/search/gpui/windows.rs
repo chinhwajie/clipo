@@ -25,7 +25,7 @@ use windows::{
                 SWP_NOACTIVATE, SWP_NOZORDER, SendMessageW, SetLayeredWindowAttributes,
                 SetWindowPos, SetWindowTextW, WM_CHAR, WM_COMMAND, WM_CTLCOLOREDIT, WM_ERASEBKGND,
                 WM_IME_ENDCOMPOSITION, WM_IME_STARTCOMPOSITION, WM_KEYDOWN, WM_NCDESTROY,
-                WM_SETFONT, WS_CHILD, WS_EX_LAYERED, WS_VISIBLE,
+                WM_SETFONT, WM_SYSKEYDOWN, WS_CHILD, WS_EX_LAYERED, WS_VISIBLE,
             },
         },
     },
@@ -266,21 +266,26 @@ unsafe extern "system" fn edit_proc(
                 }
             }
         }
-        WM_KEYDOWN if !state.composing.get() => {
-            if let Some(action) = window_action(VIRTUAL_KEY(wparam.0 as u16)) {
+        WM_KEYDOWN | WM_SYSKEYDOWN if !state.composing.get() => {
+            let key = VIRTUAL_KEY(wparam.0 as u16);
+            if message == WM_KEYDOWN
+                && let Some(action) = window_action(key)
+            {
                 let _ = state.events.try_send(ControlEvent::Action(action));
                 return LRESULT(0);
             }
-            let command = match VIRTUAL_KEY(wparam.0 as u16) {
+            let editor = editor_state(hwnd);
+            let command = match key {
                 VK_UP => Some(HistoryKey::Up),
                 VK_DOWN => Some(HistoryKey::Down),
-                VK_RETURN => Some(HistoryKey::Enter),
-                VK_ESCAPE => Some(HistoryKey::Escape),
-                VK_LEFT => Some(HistoryKey::Left),
-                VK_RIGHT => Some(HistoryKey::Right),
+                VK_RETURN if message == WM_KEYDOWN => Some(HistoryKey::Enter),
+                VK_ESCAPE if message == WM_KEYDOWN => Some(HistoryKey::Escape),
+                VK_LEFT if message == WM_KEYDOWN => Some(HistoryKey::Left),
+                VK_RIGHT if message == WM_KEYDOWN => Some(HistoryKey::Right),
                 _ => None,
             }
-            .and_then(|key| key.command(|| editor_state(hwnd)));
+            .filter(|_| message == WM_KEYDOWN || editor.page_modifier)
+            .and_then(|key| key.command(|| editor));
             if let Some(command) = command {
                 let _ = state.events.try_send(ControlEvent::Command(command));
                 return LRESULT(0);
@@ -312,11 +317,14 @@ unsafe extern "system" fn edit_proc(
 fn editor_state(hwnd: HWND) -> EditorState {
     // SAFETY: the EDIT handle and keyboard state belong to this UI thread.
     unsafe {
+        let alt = GetKeyState(i32::from(VK_MENU.0)) < 0;
+        let control = GetKeyState(i32::from(VK_CONTROL.0)) < 0;
+        let shift = GetKeyState(i32::from(VK_SHIFT.0)) < 0;
         EditorState {
             has_text: GetWindowTextLengthW(hwnd) != 0,
-            modified: [VK_CONTROL, VK_MENU, VK_SHIFT]
-                .into_iter()
-                .any(|key| GetKeyState(i32::from(key.0)) < 0),
+            modified: alt || control || shift,
+            page_modifier: alt && !control && !shift,
+            boundary_modifier: control && !alt && !shift,
         }
     }
 }

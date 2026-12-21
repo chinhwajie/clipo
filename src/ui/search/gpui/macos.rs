@@ -55,32 +55,33 @@ define_class!(
 );
 
 fn editor_command(selector: Sel, editor: &NSTextView) -> Option<SearchCommand> {
-    let (key, modified) = if let Some(key) = history_key(selector) {
-        (key, false)
-    } else {
-        preview_key()?
+    let event = NSApplication::sharedApplication(MainThreadMarker::new()?)
+        .currentEvent()
+        .filter(|event| event.r#type() == NSEventType::KeyDown);
+    let modifiers = event
+        .as_ref()
+        .map_or(NSEventModifierFlags::empty(), |event| {
+            event.modifierFlags()
+                & (NSEventModifierFlags::Command
+                    | NSEventModifierFlags::Control
+                    | NSEventModifierFlags::Option
+                    | NSEventModifierFlags::Shift)
+        });
+    let page_modifier = modifiers == NSEventModifierFlags::Option;
+    let boundary_modifier = modifiers == NSEventModifierFlags::Command;
+    let key = match event.as_ref().map(|event| event.keyCode()) {
+        Some(125) if page_modifier || boundary_modifier => HistoryKey::Down,
+        Some(126) if page_modifier || boundary_modifier => HistoryKey::Up,
+        Some(123) => HistoryKey::Left,
+        Some(124) => HistoryKey::Right,
+        _ => history_key(selector)?,
     };
     key.command(|| EditorState {
         has_text: !editor.string().is_empty(),
-        modified,
+        modified: !modifiers.is_empty(),
+        page_modifier,
+        boundary_modifier,
     })
-}
-
-fn preview_key() -> Option<(HistoryKey, bool)> {
-    let event = NSApplication::sharedApplication(MainThreadMarker::new()?).currentEvent()?;
-    if event.r#type() != NSEventType::KeyDown {
-        return None;
-    }
-    let key = match event.keyCode() {
-        123 => HistoryKey::Left,
-        124 => HistoryKey::Right,
-        _ => return None,
-    };
-    let editing_modifiers = NSEventModifierFlags::Command
-        | NSEventModifierFlags::Control
-        | NSEventModifierFlags::Option
-        | NSEventModifierFlags::Shift;
-    Some((key, event.modifierFlags().intersects(editing_modifiers)))
 }
 
 fn history_key(selector: Sel) -> Option<HistoryKey> {
