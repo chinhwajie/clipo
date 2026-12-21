@@ -1,6 +1,12 @@
+<img src="assets/clipo-icon-256.png" alt="Clipo app icon" width="96">
+
 # Clipo
 
-Clipo is a lightweight clipboard history app. It keeps your recent copies within reach so you can find and reuse them from any app.
+Clipo is a lightweight clipboard history app for macOS, Windows, and Linux. It keeps your recent copies within reach so you can find and reuse them from any app.
+
+[Download Clipo](https://github.com/chinhwajie/clipo/releases/latest) · [Report an issue](https://github.com/chinhwajie/clipo/issues)
+
+<img src="assets/clipo-history.png" alt="Clipo on macOS showing a searchable clipboard history list beside the selected item's preview" width="720">
 
 ## Features
 
@@ -10,3 +16,31 @@ Clipo is a lightweight clipboard history app. It keeps your recent copies within
 - **Responsive history.** The app checks for new clipboard contents when you open history, so your latest copy can appear while it is still being saved.
 - **Adjustable preview.** Expand the preview beside the list. Clipo remembers your window size, divider position, and preview preference.
 - **Local storage.** History stays on your device. Choose which types to capture and set limits for saved data and history length.
+
+## Install
+
+Choose the package for your platform on the [latest release](https://github.com/chinhwajie/clipo/releases/latest).
+
+| Platform | Package | Installation |
+| --- | --- | --- |
+| macOS (Apple silicon) | `.dmg` | Open the disk image and drag Clipo to Applications. |
+| Windows (x64) | `.exe` | Run the installer. |
+| Linux (x64, Debian-based) | `.deb` | Open the package with your software installer. |
+
+On GNOME Wayland, if Clipo asks for clipboard access, enable the bundled **Clipo Clipboard Bridge** extension and restart Clipo.
+
+## Keyboard shortcuts
+
+Open Clipo, copy something in another app, and use the history shortcut. Type to search, select an item, then press Enter to put it back on your clipboard.
+
+| Action | macOS | Windows and Linux |
+| --- | --- | --- |
+| Open history (configurable) | `⌘ + ;` | `Ctrl + ;` |
+| Move selection | `↑` / `↓` | `↑` / `↓` |
+| Previous or next page | `⌥ + ↑` / `⌥ + ↓` | `Alt + ↑` / `Alt + ↓` |
+| First or last page | `⌘ + ↑` / `⌘ + ↓` | `Ctrl + ↑` / `Ctrl + ↓` |
+| Copy selected item | `Enter` | `Enter` |
+
+## License
+
+[MIT](LICENSE)
