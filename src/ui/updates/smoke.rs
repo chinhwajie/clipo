@@ -8,7 +8,7 @@ fn install_and_restart() {
     let marker = PathBuf::from(std::env::var_os("CLIPO_UPDATE_TEST_MARKER").unwrap());
     let deadline = Instant::now() + Duration::from_secs(90);
     gpui_platform::headless()
-        .with_quit_mode(gpui::QuitMode::Explicit)
+        .with_quit_mode(::gpui::QuitMode::Explicit)
         .run(move |cx| {
             cx.set_global(Settings::default());
             initialize(cx);

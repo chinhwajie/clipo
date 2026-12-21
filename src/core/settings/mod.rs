@@ -40,10 +40,11 @@ pub(crate) struct HistoryGeometry {
 impl HistoryGeometry {
     pub const MIN_WIDTH: u32 = 360;
     pub const MIN_HEIGHT: u32 = 230;
+    pub const MAX_DIMENSION: u32 = 16_384;
 
     fn validated(mut self) -> Self {
-        self.width = self.width.clamp(Self::MIN_WIDTH, 16_384);
-        self.height = self.height.clamp(Self::MIN_HEIGHT, 16_384);
+        self.width = self.width.clamp(Self::MIN_WIDTH, Self::MAX_DIMENSION);
+        self.height = self.height.clamp(Self::MIN_HEIGHT, Self::MAX_DIMENSION);
         self.split_permille = self.split_permille.clamp(1, 999);
         self
     }
@@ -102,11 +103,49 @@ impl Default for Settings {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum StorageLimit {
+    Buffer,
+    SavedContent,
+    Entries,
+}
+
+impl StorageLimit {
+    pub const ALL: [Self; 3] = [Self::Buffer, Self::SavedContent, Self::Entries];
+    pub const MIN: usize = 1;
+
+    pub fn max(self) -> usize {
+        match self {
+            Self::Buffer => 64,
+            Self::SavedContent => 4096,
+            Self::Entries => 50_000,
+        }
+    }
+
+    pub fn get(self, settings: &Settings) -> usize {
+        match self {
+            Self::Buffer => settings.buffer_mib,
+            Self::SavedContent => settings.storage_mib,
+            Self::Entries => settings.max_entries,
+        }
+    }
+
+    pub fn set(self, settings: &mut Settings, value: usize) {
+        let value = value.clamp(Self::MIN, self.max());
+        match self {
+            Self::Buffer => settings.buffer_mib = value,
+            Self::SavedContent => settings.storage_mib = value,
+            Self::Entries => settings.max_entries = value,
+        }
+    }
+}
+
 impl Settings {
     pub fn validated(mut self) -> Self {
-        self.buffer_mib = self.buffer_mib.clamp(1, 64);
-        self.storage_mib = self.storage_mib.clamp(1, 4096);
-        self.max_entries = self.max_entries.clamp(1, 50_000);
+        for limit in StorageLimit::ALL {
+            let value = limit.get(&self);
+            limit.set(&mut self, value);
+        }
         self.history_geometry = self.history_geometry.validated();
         self
     }

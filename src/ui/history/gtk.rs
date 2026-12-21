@@ -1,7 +1,7 @@
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
-    time::{Duration, Instant},
+    time::Instant,
 };
 
 use adw::{gdk, glib, gtk, prelude::*};
@@ -12,12 +12,25 @@ use crate::core::{
     settings::{HistoryGeometry, SearchMode, Settings},
 };
 
-use super::{edit, toolbar, window};
-use crate::ui::history::geometry::MIN_LIST_WIDTH;
+use super::geometry::{self, MIN_LIST_WIDTH};
+use crate::ui::{
+    gtk::window::{self, toolbar},
+    search::{EditorState, HistoryKey, SearchCommand},
+    window::WindowId,
+};
+
+use super::results::{HistoryResults, preview_image};
+
+#[derive(PartialEq, Eq)]
+struct SnapshotKey {
+    rows: Vec<(EntryId, u64)>,
+    more: bool,
+}
 
 struct Panel {
     window: glib::WeakRef<adw::ApplicationWindow>,
     history: HistoryService,
+    layout: Rc<Cell<HistoryGeometry>>,
     search: gtk::SearchEntry,
     list: gtk::ListBox,
     more: gtk::Button,
@@ -27,15 +40,13 @@ struct Panel {
     preview: gtk::ScrolledWindow,
     text: gtk::Label,
     picture: gtk::Picture,
-    entries: RefCell<Vec<EntrySummary>>,
+    results: RefCell<HistoryResults>,
+    rebuilding_list: Cell<bool>,
     current_preview: Cell<Option<EntryId>>,
     preview_resize: Cell<Option<PreviewResize>>,
     mode: Cell<SearchMode>,
-    request: Cell<u64>,
-    searching: Cell<bool>,
     copying: Cell<bool>,
-    snapshot_key: Cell<Option<(Option<EntryId>, Option<EntryId>, usize)>>,
-    issued_query: RefCell<String>,
+    snapshot_key: RefCell<Option<SnapshotKey>>,
 }
 
 #[derive(Clone, Copy)]
@@ -46,19 +57,12 @@ struct PreviewResize {
     deadline: Instant,
 }
 
-pub(super) fn show(cx: &mut App) {
+pub(in crate::ui) fn show(cx: &mut App) {
     let settings = cx.global::<Settings>().clone();
-    let geometry = settings.history_geometry;
+    let geometry = geometry::current(cx);
     let initial_width =
-        super::super::history::geometry::popup_width(geometry, settings.show_history_preview)
-            .as_f32() as i32;
-    let window = window(
-        cx,
-        "history",
-        "Clipboard History",
-        initial_width,
-        geometry.height as i32,
-    );
+        super::geometry::popup_width(geometry, settings.show_history_preview).as_f32() as i32;
+    let window = window::create(cx, WindowId::History, initial_width, geometry.height as i32);
     window.set_size_request(MIN_LIST_WIDTH as i32, HistoryGeometry::MIN_HEIGHT as i32);
     let header = adw::HeaderBar::builder()
         .show_start_title_buttons(false)
@@ -119,7 +123,7 @@ pub(super) fn show(cx: &mut App) {
         .child(&preview_content)
         .visible(settings.show_history_preview)
         .build();
-    let width = super::super::history::geometry::popup_width(geometry, false).as_f32() as i32;
+    let width = super::geometry::popup_width(geometry, false).as_f32() as i32;
     let list_pane = adw::Clamp::builder()
         .maximum_size(i32::MAX)
         .tightening_threshold(i32::MAX)
@@ -138,6 +142,7 @@ pub(super) fn show(cx: &mut App) {
     let state = Rc::new(Panel {
         window: window.downgrade(),
         history: cx.global::<HistoryService>().clone(),
+        layout: geometry::shared(cx),
         search,
         list,
         more,
@@ -147,15 +152,13 @@ pub(super) fn show(cx: &mut App) {
         preview,
         text,
         picture,
-        entries: RefCell::new(Vec::new()),
+        results: RefCell::default(),
+        rebuilding_list: Cell::new(false),
         current_preview: Cell::new(None),
         preview_resize: Cell::new(None),
         mode: Cell::new(settings.search_mode),
-        request: Cell::new(0),
-        searching: Cell::new(false),
         copying: Cell::new(false),
-        snapshot_key: Cell::new(None),
-        issued_query: RefCell::new(String::new()),
+        snapshot_key: RefCell::default(),
     });
     let view = Rc::downgrade(&state);
     state.search.connect_search_changed(move |_| {
@@ -171,7 +174,12 @@ pub(super) fn show(cx: &mut App) {
     });
     let view = Rc::downgrade(&state);
     state.list.connect_row_selected(move |_, row| {
-        if let Some(state) = view.upgrade() {
+        if let Some(state) = view.upgrade().filter(|state| !state.rebuilding_list.get()) {
+            if let Some((index, entry)) = state.entry(row) {
+                state.results.borrow_mut().select(index, entry.id);
+            } else {
+                state.results.borrow_mut().deselect();
+            }
             state.show_preview(row);
         }
     });
@@ -201,24 +209,39 @@ pub(super) fn show(cx: &mut App) {
             .upgrade()
             .and_then(|window| gtk::prelude::GtkWindowExt::focus(&window))
             .is_some_and(|focus| focus.is_ancestor(&state.search) || focus == state.search);
-        match key {
-            gdk::Key::f if modifiers.contains(gdk::ModifierType::CONTROL_MASK) => {
-                state.search.grab_focus();
-            }
-            gdk::Key::Down | gdk::Key::Up if search_focused => {
-                let current = state.list.selected_row().map_or(-1, |row| row.index());
-                let end = state.entries.borrow().len().saturating_sub(1) as i32;
-                let target = (current + if key == gdk::Key::Down { 1 } else { -1 }).clamp(0, end);
-                if let Some(row) = state.list.row_at_index(target) {
+        if key == gdk::Key::f && modifiers.contains(gdk::ModifierType::CONTROL_MASK) {
+            state.search.grab_focus();
+            return glib::Propagation::Stop;
+        }
+        let key = match key {
+            gdk::Key::Down => HistoryKey::Down,
+            gdk::Key::Up => HistoryKey::Up,
+            gdk::Key::Left => HistoryKey::Left,
+            gdk::Key::Right => HistoryKey::Right,
+            _ => return glib::Propagation::Proceed,
+        };
+        match key.command(|| EditorState {
+            has_text: !state.search.text().is_empty(),
+            modified: !modifiers.is_empty(),
+        }) {
+            Some(command @ (SearchCommand::Next | SearchCommand::Previous)) if search_focused => {
+                let target = {
+                    let mut results = state.results.borrow_mut();
+                    results.move_selection(if command == SearchCommand::Next {
+                        1
+                    } else {
+                        -1
+                    });
+                    results.selected_index()
+                };
+                if let Some(row) = target.and_then(|index| state.list.row_at_index(index as i32)) {
                     state.list.select_row(Some(&row));
                     row.grab_focus();
                 }
             }
-            gdk::Key::Left | gdk::Key::Right
-                if state.search.text().is_empty() && modifiers.is_empty() =>
-            {
+            Some(command @ (SearchCommand::ShowPreview | SearchCommand::HidePreview)) => {
                 if let Some(toggle) = toggle_ref.upgrade() {
-                    toggle.set_active(key == gdk::Key::Right);
+                    toggle.set_active(command == SearchCommand::ShowPreview);
                 }
             }
             _ => return glib::Propagation::Proceed,
@@ -235,13 +258,11 @@ pub(super) fn show(cx: &mut App) {
             .upgrade()
             .filter(|state| state.preview_target() != show)
         {
-            let geometry = state.geometry();
-            edit(&ctx, |settings| {
-                if show != settings.show_history_preview {
-                    if let Some(geometry) = geometry {
-                        geometry.save(settings);
-                    }
-                    settings.show_history_preview = show;
+            state.remember_geometry();
+            ctx.update(|cx| {
+                geometry::save(cx);
+                if show != cx.global::<Settings>().show_history_preview {
+                    cx.global_mut::<Settings>().show_history_preview = show;
                 }
             });
         }
@@ -256,7 +277,7 @@ pub(super) fn show(cx: &mut App) {
         let settings = cx.global::<Settings>();
         let show = settings.show_history_preview;
         if state.preview_target() != show {
-            state.resize_preview(show, settings.history_geometry);
+            state.resize_preview(show, state.layout.get());
             // The toggle's GTK signal can call into GPUI. Sync it outside the
             // settings observer and ignore stale callbacks after later clicks.
             let view = Rc::downgrade(&state);
@@ -282,10 +303,11 @@ pub(super) fn show(cx: &mut App) {
     let view = Rc::downgrade(&state);
     let app = cx.to_async();
     window.connect_close_request(move |_| {
-        if let Some(geometry) = view.upgrade().and_then(|state| state.geometry()) {
+        if let Some(state) = view.upgrade() {
+            state.remember_geometry();
             let app = app.clone();
             // Settings/About may close History from a GPUI callback.
-            glib::idle_add_local_once(move || edit(&app, |settings| geometry.save(settings)));
+            glib::idle_add_local_once(move || app.update(geometry::save));
         }
         glib::Propagation::Proceed
     });
@@ -326,70 +348,100 @@ impl Panel {
             self.status.set_label("");
         }
         if self.search.text().is_empty() {
-            let key = (
-                snapshot.page.rows.first().map(|entry| entry.id),
-                snapshot.page.rows.last().map(|entry| entry.id),
-                snapshot.page.rows.len(),
-            );
-            if self.snapshot_key.replace(Some(key)) == Some(key)
-                && self.issued_query.borrow().is_empty()
+            let key = SnapshotKey {
+                rows: snapshot
+                    .page
+                    .rows
+                    .iter()
+                    .map(|entry| (entry.id, entry.copy_order))
+                    .collect(),
+                more: snapshot.page.more,
+            };
+            if self.snapshot_key.borrow().as_ref() == Some(&key)
+                && self.results.borrow().is_current("")
             {
                 return;
             }
-            self.issued_query.borrow_mut().clear();
-            self.request.set(self.request.get() + 1);
-            self.searching.set(false);
+            self.snapshot_key.replace(Some(key));
+            self.results.borrow_mut().request(String::new());
             self.apply(snapshot.page, false);
         } else {
-            self.snapshot_key.set(None);
+            self.snapshot_key.replace(None);
             self.query(false);
         }
     }
 
     fn query(self: &Rc<Self>, append: bool) {
-        if append && self.searching.get() {
-            return;
-        }
-        self.searching.set(true);
-        self.more.set_sensitive(false);
-        let request = self.request.get() + 1;
-        self.request.set(request);
-        let before = if append {
-            self.entries
-                .borrow()
-                .last()
-                .map_or(i64::MAX as u64, |entry| entry.copy_order)
-        } else {
-            i64::MAX as u64
-        };
         let query = self.search.text().to_string();
-        self.issued_query.replace(query.clone());
+        let (request, before) = {
+            let mut results = self.results.borrow_mut();
+            if append {
+                let Some(request) = results.request_more(&query) else {
+                    return;
+                };
+                (
+                    request,
+                    results
+                        .rows()
+                        .last()
+                        .map_or(i64::MAX as u64, |entry| entry.copy_order),
+                )
+            } else {
+                (results.request(query.clone()), i64::MAX as u64)
+            }
+        };
+        self.more.set_sensitive(false);
         let result = self.history.page(before, query, self.mode.get());
         let view = Rc::downgrade(self);
         glib::MainContext::default().spawn_local(async move {
             let result = result.recv().await;
-            if let Some(view) = view.upgrade().filter(|view| view.request.get() == request) {
-                view.searching.set(false);
-                view.more.set_sensitive(true);
-                match result {
-                    Ok(Ok(page)) => view.apply(page, append),
-                    _ => view.status.set_label("Could not load clipboard history."),
+            let Some(view) = view.upgrade() else {
+                return;
+            };
+            if !view.results.borrow_mut().complete(request) {
+                return;
+            }
+            view.more.set_sensitive(true);
+            match result {
+                Ok(Ok(page)) => view.apply(page, append),
+                _ => {
+                    view.more.set_visible(append);
+                    view.status.set_label("Could not load clipboard history.");
                 }
             }
         });
     }
 
-    fn apply(&self, page: Page, append: bool) {
+    fn apply(self: &Rc<Self>, page: Page, append: bool) {
+        let start = if append {
+            self.results.borrow().rows().len()
+        } else {
+            0
+        };
         let selected = self
             .entry(self.list.selected_row().as_ref())
-            .map(|entry| entry.id);
+            .map(|(_, entry)| entry.id);
+        let (target, more, empty) = {
+            let mut results = self.results.borrow_mut();
+            if append {
+                results.append(page);
+            } else {
+                results.replace(page, selected);
+            }
+            (
+                results.selected_index(),
+                results.more(),
+                results.rows().is_empty(),
+            )
+        };
+
+        self.rebuilding_list.set(true);
         if !append {
             while let Some(row) = self.list.first_child() {
                 self.list.remove(&row);
             }
-            self.entries.borrow_mut().clear();
         }
-        for entry in page.rows {
+        for entry in &self.results.borrow().rows()[start..] {
             let icon = match entry.kind {
                 EntryKind::Text => "text-x-generic-symbolic",
                 EntryKind::Link => "insert-link-symbolic",
@@ -410,22 +462,17 @@ impl Panel {
                     .build(),
             );
             row.set_child(Some(&content));
-            self.entries.borrow_mut().push(entry);
             self.list.append(&row);
         }
+        self.rebuilding_list.set(false);
         if !append {
-            let index = self
-                .entries
-                .borrow()
-                .iter()
-                .position(|entry| Some(entry.id) == selected)
-                .unwrap_or(0);
-            self.list
-                .select_row(self.list.row_at_index(index as i32).as_ref());
+            let row = target.and_then(|index| self.list.row_at_index(index as i32));
+            self.list.select_row(row.as_ref());
+            self.show_preview(row.as_ref());
         }
-        self.more.set_visible(page.more);
+        self.more.set_visible(more);
         self.more.set_sensitive(true);
-        if self.entries.borrow().is_empty() && self.status.label().is_empty() {
+        if empty && self.status.label().is_empty() {
             self.status.set_label(if self.search.text().is_empty() {
                 "No clipboard history yet."
             } else {
@@ -434,11 +481,10 @@ impl Panel {
         }
     }
 
-    fn entry(&self, row: Option<&gtk::ListBoxRow>) -> Option<EntrySummary> {
-        self.entries
-            .borrow()
-            .get(usize::try_from(row?.index()).ok()?)
-            .cloned()
+    fn entry(&self, row: Option<&gtk::ListBoxRow>) -> Option<(usize, EntrySummary)> {
+        let index = usize::try_from(row?.index()).ok()?;
+        let entry = self.results.borrow().rows().get(index)?.clone();
+        Some((index, entry))
     }
 
     fn preview_target(&self) -> bool {
@@ -458,21 +504,18 @@ impl Panel {
                 if allocated > 0 {
                     allocated
                 } else {
-                    super::super::history::geometry::popup_width(geometry, false).as_f32() as i32
+                    super::geometry::popup_width(geometry, false).as_f32() as i32
                 }
             },
             |resize| resize.list_width,
         );
-        let target_width = if visible {
-            geometry.width as i32
-        } else {
-            list_width
-        };
+        let target_width = geometry::preview_target_width(geometry, visible, px(list_width as f32))
+            .as_f32() as i32;
         self.preview_resize.set(Some(PreviewResize {
             visible,
             list_width,
             target_width,
-            deadline: Instant::now() + Duration::from_millis(300),
+            deadline: Instant::now() + geometry::PREVIEW_RESIZE_TIMEOUT,
         }));
 
         // Freeze the list while the compositor negotiates the new width.
@@ -529,7 +572,7 @@ impl Panel {
     }
 
     fn show_preview(self: &Rc<Self>, row: Option<&gtk::ListBoxRow>) {
-        let entry = self.entry(row);
+        let entry = self.entry(row).map(|(_, entry)| entry);
         let id = entry.as_ref().map(|entry| entry.id);
         if self.current_preview.replace(id) == id {
             return;
@@ -541,10 +584,10 @@ impl Panel {
             return;
         };
         self.text.set_label(&entry.preview);
-        if entry.kind != EntryKind::Image || !self.preview_target() {
+        let Some(image_id) = preview_image(Some(&entry), self.preview_target()) else {
             return;
-        }
-        let result = self.history.thumbnail(entry.id);
+        };
+        let result = self.history.thumbnail(image_id);
         let view = Rc::downgrade(self);
         glib::MainContext::default().spawn_local(async move {
             let Ok(Ok(image)) = result.recv().await else {
@@ -570,14 +613,14 @@ impl Panel {
     }
 
     fn copy(self: &Rc<Self>, row: Option<&gtk::ListBoxRow>) {
-        if self.searching.get()
-            || self.copying.get()
-            || self.issued_query.borrow().as_str() != self.search.text().as_str()
-            || self.history.snapshot().checking
-        {
+        if !self.results.borrow().copy_allowed(
+            self.search.text().as_str(),
+            self.history.snapshot().checking,
+            self.copying.get(),
+        ) {
             return;
         }
-        let Some(entry) = self.entry(row) else {
+        let Some((_, entry)) = self.entry(row) else {
             return;
         };
         self.copying.set(true);
@@ -599,21 +642,39 @@ impl Panel {
         });
     }
 
-    fn geometry(&self) -> Option<Geometry> {
-        let window = self.window.upgrade()?;
-        Geometry::from_window(window.upcast_ref(), &self.paned)
+    fn remember_geometry(&self) {
+        if let Some(window) = self.window.upgrade()
+            && let Some(sample) = GeometrySample::from_window(window.upcast_ref(), &self.paned)
+        {
+            sample.remember(&self.layout);
+        }
     }
 }
 
-pub(super) struct Geometry {
+pub(in crate::ui) fn remember_open_geometry(cx: &App) {
+    let Some(window) = window::find(cx, WindowId::History) else {
+        return;
+    };
+    let pane = window
+        .clone()
+        .downcast::<adw::ApplicationWindow>()
+        .ok()
+        .and_then(|window| window.content()?.downcast::<adw::ToolbarView>().ok())
+        .and_then(|toolbar| toolbar.content()?.downcast::<gtk::Paned>().ok());
+    if let Some(sample) = pane.and_then(|pane| GeometrySample::from_window(&window, &pane)) {
+        sample.remember(&geometry::shared(cx));
+    }
+}
+
+struct GeometrySample {
     width: i32,
     height: i32,
     split: i32,
     preview: bool,
 }
 
-impl Geometry {
-    pub(super) fn from_window(window: &gtk::Window, pane: &gtk::Paned) -> Option<Self> {
+impl GeometrySample {
+    fn from_window(window: &gtk::Window, pane: &gtk::Paned) -> Option<Self> {
         if window.has_css_class("resizing-preview") {
             return None;
         }
@@ -626,14 +687,49 @@ impl Geometry {
         })
     }
 
-    pub(super) fn save(&self, settings: &mut Settings) {
-        let geometry = &mut settings.history_geometry;
+    fn remember(self, layout: &Cell<HistoryGeometry>) {
+        let mut geometry = layout.get();
         let width = px(self.width as f32);
-        super::super::history::geometry::remember_resize(geometry, width, self.preview);
+        geometry::remember_resize(&mut geometry, width, self.preview);
         if self.preview {
             geometry.split_permille =
-                super::super::history::geometry::split_for_width(width, px(self.split as f32));
+                super::geometry::split_for_width(width, px(self.split as f32));
         }
-        geometry.height = (self.height as u32).clamp(HistoryGeometry::MIN_HEIGHT, 16_384);
+        geometry.height =
+            (self.height as u32).clamp(HistoryGeometry::MIN_HEIGHT, HistoryGeometry::MAX_DIMENSION);
+        layout.set(geometry);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn closed_history_window_geometry_is_used_when_the_app_saves() {
+        gpui_platform::headless().run(|cx| {
+            cx.set_global(Settings::default());
+            geometry::initialize(cx);
+
+            let layout = geometry::shared(cx);
+            GeometrySample {
+                width: 800,
+                height: 510,
+                split: 450,
+                preview: true,
+            }
+            .remember(&layout);
+            drop(layout);
+
+            geometry::save(cx);
+            let saved = cx.global::<Settings>().history_geometry;
+            assert_eq!(saved.width, 800);
+            assert_eq!(saved.height, 510);
+            assert_eq!(
+                saved.split_permille,
+                geometry::split_for_width(px(800.), px(450.))
+            );
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
+        });
     }
 }

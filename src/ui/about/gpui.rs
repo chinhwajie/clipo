@@ -4,14 +4,14 @@ use gpui::{Context, FocusHandle, IntoElement, Render, Window, div, img, prelude:
 
 use crate::core::updates::{CURRENT_VERSION, RELEASES_URL};
 
-use super::{
+use crate::ui::{
     components::button,
     shortcuts::CloseWindow,
     theme::{self, Palette, observe_system_appearance},
-    updates::{self, UpdateStatus},
+    updates::{UpdateStatus, gpui::buttons},
 };
 
-pub(super) struct AboutView {
+pub(in crate::ui) struct AboutView {
     icon: Arc<gpui::Image>,
     focus: FocusHandle,
 }
@@ -41,8 +41,6 @@ impl Render for AboutView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = Palette::resolve(theme::appearance(window, cx));
         let status = cx.global::<UpdateStatus>();
-        let action = status.action();
-        let can_check = status.can_check();
 
         let about = div()
             .key_context("ClipoAbout")
@@ -97,24 +95,9 @@ impl Render for AboutView {
                     .child(status.description()),
             )
             .child(
-                div()
-                    .flex()
+                buttons(status, colors, "Check for Updates")
                     .justify_center()
-                    .gap_2()
                     .text_size(px(12.))
-                    .child(
-                        button("about-check-updates", "Check for Updates", false, colors)
-                            .when(!can_check, |button| button.text_color(colors.muted))
-                            .when(can_check, |button| {
-                                button.on_click(|_, _, cx| updates::check(cx))
-                            }),
-                    )
-                    .when_some(action, |row, (label, action)| {
-                        row.child(
-                            button("about-update-action", label, true, colors)
-                                .on_click(move |_, _, cx| action(cx)),
-                        )
-                    })
                     .child(
                         button("github-releases", "GitHub Releases", false, colors)
                             .text_color(colors.muted)
@@ -122,7 +105,7 @@ impl Render for AboutView {
                     ),
             );
         #[cfg(target_os = "linux")]
-        let about = super::linux_window::frame(window, "About Clipo", false, colors, about);
+        let about = crate::ui::window::frame::frame(window, "About Clipo", false, colors, about);
         about
     }
 }

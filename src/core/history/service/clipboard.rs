@@ -1,4 +1,3 @@
-use super::Reply;
 use super::{Command, SharedHistory};
 use crate::core::history::storage::HistoryReader;
 use crate::core::{
@@ -92,20 +91,23 @@ pub(super) fn capture_loop(
                     shared.notify();
                 }
                 Some(Command::Copy(id, reply)) if !reply.is_closed() => {
-                    let result = replay_payload(shared, &replay, id).and_then(|payload| {
-                        let count = board.write(&payload)?;
-                        version = count;
-                        last += 1;
-                        let entry =
-                            prepare_capture(shared, &replay, EntryId(last), payload, Some(id));
-                        let mut state = shared.lock();
-                        if entry.summary.byte_count <= state.settings.storage_mib * MIB {
-                            state.enqueue(entry);
-                            shared.wake.notify_one();
-                        }
-                        shared.notify();
-                        Ok(())
-                    });
+                    let result = shared
+                        .payload(&replay, id)
+                        .map_err(|_| "Item no longer available.")
+                        .and_then(|payload| {
+                            let count = board.write(&payload)?;
+                            version = count;
+                            last += 1;
+                            let entry =
+                                prepare_capture(shared, &replay, EntryId(last), payload, Some(id));
+                            let mut state = shared.lock();
+                            if entry.summary.byte_count <= state.settings.storage_mib * MIB {
+                                state.enqueue(entry);
+                                shared.wake.notify_one();
+                            }
+                            shared.notify();
+                            Ok(())
+                        });
                     let _ = reply.try_send(result);
                 }
                 _ => {}
@@ -153,20 +155,6 @@ fn prepare_capture(
         capture.superseded = matches;
     }
     Arc::new(capture)
-}
-
-fn replay_payload(
-    shared: &SharedHistory,
-    reader: &HistoryReader,
-    id: EntryId,
-) -> Reply<Arc<Payload>> {
-    if let Some(entry) = shared.pending(id) {
-        return Ok(entry.payload.clone());
-    }
-    reader
-        .payload(id)
-        .map(Arc::new)
-        .map_err(|_| "Item no longer available.")
 }
 
 fn unavailable(shared: &SharedHistory, input: mpsc::Receiver<Command>, error: &'static str) {

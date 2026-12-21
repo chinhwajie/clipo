@@ -1,5 +1,5 @@
-mod clipboard_worker;
-mod workers;
+mod clipboard;
+mod runtime;
 
 use std::{
     collections::VecDeque,
@@ -7,7 +7,7 @@ use std::{
     sync::{Arc, Condvar, Mutex, MutexGuard, mpsc},
 };
 
-use super::storage::StorageStats;
+use super::storage::{HistoryReader, StorageStats};
 use super::{Capture, EntryId, EntrySummary, PAGE, Page, Payload, pending_overlay};
 use crate::core::settings::{MIB, SearchMode, Settings};
 use async_channel::{Receiver, Sender};
@@ -185,12 +185,17 @@ impl SharedHistory {
     fn notify(&self) {
         let _ = self.changed.try_send(());
     }
-    fn pending(&self, id: EntryId) -> Option<Arc<Capture>> {
-        self.lock()
+    fn payload(&self, reader: &HistoryReader, id: EntryId) -> anyhow::Result<Arc<Payload>> {
+        let pending = self
+            .lock()
             .pending()
             .rev()
-            .find(|e| e.summary.id == id)
-            .cloned()
+            .find(|entry| entry.summary.id == id)
+            .map(|entry| entry.payload.clone());
+        match pending {
+            Some(payload) => Ok(payload),
+            None => reader.payload(id).map(Arc::new),
+        }
     }
 }
 
@@ -229,7 +234,7 @@ impl HistoryService {
         };
         let initial = crate::platform::clipboard::initial_version(board.as_deref());
         std::thread::spawn(move || {
-            if let Err(error) = workers::run(&root, shared.clone(), requests, board, initial) {
+            if let Err(error) = runtime::run(&root, shared.clone(), requests, board, initial) {
                 eprintln!("Clipo storage unavailable: {error}");
                 let mut state = shared.lock();
                 state.write_error = Some("History unavailable · check storage or another instance");
@@ -298,7 +303,7 @@ impl HistoryService {
 }
 
 #[cfg(all(test, target_os = "macos"))]
-mod tests;
+mod macos_tests;
 
 #[cfg(all(test, target_os = "linux"))]
 mod linux_tests;

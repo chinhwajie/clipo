@@ -74,18 +74,21 @@ impl HistoryReader {
         pending: &[Arc<Capture>],
         canceled: impl Fn() -> bool,
     ) -> Result<Page> {
-        let query = query.trim().to_lowercase();
+        let query = Query {
+            text: query.trim().to_lowercase(),
+            mode,
+        };
         let mut page = Page::default();
         let mut cursor = before;
         let (visible, covered) = pending_overlay(pending.iter());
         for entry in visible {
             if entry.summary.copy_order < before
-                && (query.is_empty() || matches_query(&entry.payload, &entry.summary, &query, mode))
+                && (query.text.is_empty() || query.matches_pending(&entry.payload, &entry.summary))
             {
                 page.rows.push(entry.summary.clone());
             }
         }
-        let sql = if query.is_empty() {
+        let sql = if query.text.is_empty() {
             format!(
                 "SELECT {COLUMNS} FROM history WHERE {COPY_ORDER} < ? ORDER BY {COPY_ORDER} DESC LIMIT ?"
             )
@@ -107,14 +110,12 @@ impl HistoryReader {
                 if covered.contains(&EntryId(row.get(0)?)) {
                     continue;
                 }
-                if !query.is_empty() {
+                if !query.text.is_empty() {
                     let body = row.get_ref(7)?.as_str()?;
                     let matches = match row.get_ref(1)?.as_str()? {
-                        "text" | "link" => mode.matches(&body.to_lowercase(), &query),
-                        "files" => {
-                            matches_files(&serde_json::from_str::<Vec<String>>(body)?, &query, mode)
-                        }
-                        _ => mode.matches(&row.get_ref(2)?.as_str()?.to_lowercase(), &query),
+                        "text" | "link" => query.matches_text(body),
+                        "files" => query.matches_files(&serde_json::from_str::<Vec<String>>(body)?),
+                        _ => query.matches_text(row.get_ref(2)?.as_str()?),
                     };
                     if !matches {
                         continue;
@@ -138,20 +139,30 @@ impl HistoryReader {
     }
 }
 
-fn matches_query(payload: &Payload, row: &EntrySummary, query: &str, mode: SearchMode) -> bool {
-    let matches = |s: &str| mode.matches(&s.to_lowercase(), query);
-    match payload {
-        Payload::Text(text) => matches(text),
-        Payload::Files(urls) => matches_files(urls, query, mode),
-        Payload::Image { .. } => matches(&row.row_preview),
-    }
+struct Query {
+    text: String,
+    mode: SearchMode,
 }
 
-fn matches_files(urls: &[String], query: &str, mode: SearchMode) -> bool {
-    display_files(urls).lines().any(|path| {
-        mode.matches(&path.to_lowercase(), query)
-            || Path::new(path)
-                .file_name()
-                .is_some_and(|name| mode.matches(&name.to_string_lossy().to_lowercase(), query))
-    })
+impl Query {
+    fn matches_pending(&self, payload: &Payload, row: &EntrySummary) -> bool {
+        match payload {
+            Payload::Text(text) => self.matches_text(text),
+            Payload::Files(urls) => self.matches_files(urls),
+            Payload::Image { .. } => self.matches_text(&row.row_preview),
+        }
+    }
+
+    fn matches_text(&self, text: &str) -> bool {
+        self.mode.matches(&text.to_lowercase(), &self.text)
+    }
+
+    fn matches_files(&self, urls: &[String]) -> bool {
+        display_files(urls).lines().any(|path| {
+            self.matches_text(path)
+                || Path::new(path)
+                    .file_name()
+                    .is_some_and(|name| self.matches_text(&name.to_string_lossy()))
+        })
+    }
 }

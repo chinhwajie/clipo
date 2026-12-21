@@ -1,4 +1,4 @@
-use super::clipboard_worker::capture_loop;
+use super::clipboard::capture_loop;
 use super::{Preview, Query, Requests, SharedHistory};
 use crate::{
     core::{
@@ -136,11 +136,9 @@ fn preview_loop(
         if result.is_closed() {
             continue;
         }
-        let preview = if let Some(entry) = shared.pending(id) {
-            thumbnail(&entry.payload)
-        } else {
-            reader.payload(id).and_then(|payload| thumbnail(&payload))
-        };
+        let preview = shared
+            .payload(&reader, id)
+            .and_then(|payload| thumbnail(&payload));
         let _ = result.try_send(preview.map_err(|_| "Preview unavailable"));
     }
 }

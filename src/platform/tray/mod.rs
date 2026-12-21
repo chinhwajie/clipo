@@ -102,7 +102,10 @@ fn status_icon() -> anyhow::Result<Icon> {
 fn status_icon() -> anyhow::Result<Icon> {
     // Share the Windows tray artwork so both platforms use the same outline.
     let icon = image::load_from_memory_with_format(
-        include_bytes!("../../packaging/windows/clipo-tray.ico"),
+        include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/packaging/windows/clipo-tray.ico"
+        )),
         image::ImageFormat::Ico,
     )?
     .into_rgba8();

@@ -1,32 +1,31 @@
-use std::time::Duration;
+#[cfg(target_os = "linux")]
+pub(in crate::ui) mod frame;
 
 use gpui::{
-    App, AppContext, Bounds, Global, Task, TaskExt, WindowBounds, WindowDecorations, WindowHandle,
-    WindowKind, WindowOptions, px, size,
+    App, AppContext, Bounds, Context, Global, Render, TaskExt, Window, WindowBounds,
+    WindowDecorations, WindowHandle, WindowKind, WindowOptions, px, size,
 };
 
 use crate::{
-    core::{
-        history::HistoryService,
-        settings::{HistoryGeometry, Settings},
-    },
+    core::settings::{HistoryGeometry, Settings},
     platform::{
         focus::ExternalApplication,
         window_placement::{HistoryPlacement, enable_history_resize},
     },
 };
 
-use super::{
+#[cfg(target_os = "macos")]
+use crate::platform::focus::composition_input_source;
+use crate::ui::{
     about::AboutView,
     history::{
         HistoryPanel,
-        geometry::{MIN_LIST_WIDTH, popup_width},
+        geometry::{self, MIN_LIST_WIDTH, popup_width},
     },
     settings::SettingsView,
-    updates,
 };
-#[cfg(target_os = "macos")]
-use crate::platform::focus::composition_input_source;
+
+use super::WindowId;
 
 struct WindowSession {
     history_requests: HistoryRequests,
@@ -69,48 +68,11 @@ impl HistoryRequests {
     }
 }
 
-struct HistoryLayout {
-    geometry: HistoryGeometry,
-    save_task: Option<Task<()>>,
-}
-
-impl Global for HistoryLayout {}
-
-pub(super) fn history_geometry(cx: &App) -> HistoryGeometry {
-    cx.global::<HistoryLayout>().geometry
-}
-
-pub(super) fn update_history_geometry(cx: &mut App, geometry: HistoryGeometry) {
-    if geometry == history_geometry(cx) {
-        return;
-    }
-    let save_task = cx.spawn(async move |cx| {
-        cx.background_executor()
-            .timer(Duration::from_millis(250))
-            .await;
-        cx.update(save_history_geometry);
-    });
-    let layout = cx.global_mut::<HistoryLayout>();
-    layout.geometry = geometry;
-    layout.save_task = Some(save_task);
-}
-
-pub(super) fn save_history_geometry(cx: &mut App) {
-    let geometry = history_geometry(cx);
-    if geometry != cx.global::<Settings>().history_geometry {
-        cx.global_mut::<Settings>().history_geometry = geometry;
-    }
-}
-
-pub(super) fn initialize(cx: &mut App) {
+pub(in crate::ui) fn initialize(cx: &mut App) {
     cx.set_global(WindowSession {
         history_requests: HistoryRequests::default(),
         opening_settings: false,
         opening_about: false,
-    });
-    cx.set_global(HistoryLayout {
-        geometry: cx.global::<Settings>().history_geometry,
-        save_task: None,
     });
     #[cfg(target_os = "macos")]
     cx.on_keyboard_layout_change(|cx| {
@@ -130,7 +92,6 @@ pub(super) fn initialize(cx: &mut App) {
 }
 
 pub(crate) fn show_history(cx: &mut App) {
-    cx.global::<HistoryService>().check_now();
     if let Some(history) = find_window::<HistoryPanel>(cx)
         && history
             .update(cx, |panel, window, cx| {
@@ -196,7 +157,7 @@ fn open_history(
         return None;
     }
 
-    let geometry = history_geometry(cx);
+    let geometry = geometry::current(cx);
     let bounds = Bounds::centered(
         None,
         size(
@@ -209,7 +170,7 @@ fn open_history(
     Some(cx.open_window(
         WindowOptions {
             titlebar: cfg!(target_os = "linux").then(|| gpui::TitlebarOptions {
-                title: Some("Clipboard History".into()),
+                title: Some(WindowId::History.title().into()),
                 ..Default::default()
             }),
             kind: if cfg!(target_os = "macos") {
@@ -289,100 +250,80 @@ pub(crate) fn dismiss_history_on_app_switch(active: &ExternalApplication, cx: &m
     }
 }
 
-pub(crate) fn show_settings(cx: &mut App) {
-    cx.global_mut::<WindowSession>().history_requests.cancel();
-    if let Some(history) = find_window::<HistoryPanel>(cx) {
-        let _ = history.update(cx, |_, window, _| window.remove_window());
-    }
-    if let Some(settings) = find_window::<SettingsView>(cx) {
-        let _ = settings.update(cx, |_, window, _| window.activate_window());
-        cx.activate(true);
-        return;
-    }
-
-    let session = cx.global_mut::<WindowSession>();
-    if session.opening_settings {
-        return;
-    }
-    session.opening_settings = true;
+pub(super) fn show_settings(cx: &mut App) {
     let bounds = Bounds::centered(None, size(px(730.), px(456.)), cx);
-    let opening = cx.open_window(
+    show_auxiliary(
+        WindowId::Settings,
+        |session| &mut session.opening_settings,
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             window_min_size: Some(size(px(630.), px(354.))),
-            #[cfg(target_os = "linux")]
-            app_id: Some(crate::platform::desktop::APP_ID.to_owned()),
-            #[cfg(target_os = "linux")]
-            icon: crate::platform::desktop::window_icon(),
             ..Default::default()
         },
-        |window, cx| {
-            window.set_window_title("Clipo Settings");
-            crate::platform::desktop::configure_window(window, cx);
-            cx.new(|cx| SettingsView::new(window, cx))
-        },
+        SettingsView::new,
+        cx,
     );
-    cx.spawn(async move |cx| {
-        let result = opening.await.map(|_| ());
-        cx.update(|cx| cx.global_mut::<WindowSession>().opening_settings = false);
-        result
-    })
-    .detach_and_log_err(cx);
-    cx.activate(true);
 }
 
-pub(crate) fn check_for_updates(cx: &mut App) {
-    updates::check(cx);
-    super::show_about(cx);
-}
-
-pub(crate) fn open_update_from_tray(cx: &mut App) {
-    if !updates::restart_if_ready(cx) {
-        check_for_updates(cx);
-    }
-}
-
-pub(crate) fn show_about(cx: &mut App) {
-    cx.global_mut::<WindowSession>().history_requests.cancel();
-    if let Some(history) = find_window::<HistoryPanel>(cx) {
-        let _ = history.update(cx, |_, window, _| window.remove_window());
-    }
-    if let Some(about) = find_window::<AboutView>(cx) {
-        let _ = about.update(cx, |_, window, _| window.activate_window());
-        cx.activate(true);
-        return;
-    }
-    let session = cx.global_mut::<WindowSession>();
-    if session.opening_about {
-        return;
-    }
-    session.opening_about = true;
-
+pub(super) fn show_about(cx: &mut App) {
     let height = if cfg!(target_os = "linux") {
         208.
     } else {
         172.
     };
     let bounds = Bounds::centered(None, size(px(362.), px(height)), cx);
-    let opening = cx.open_window(
+    show_auxiliary(
+        WindowId::About,
+        |session| &mut session.opening_about,
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             is_resizable: false,
+            ..Default::default()
+        },
+        AboutView::new,
+        cx,
+    );
+}
+
+fn show_auxiliary<View: Render + 'static>(
+    id: WindowId,
+    opening: fn(&mut WindowSession) -> &mut bool,
+    options: WindowOptions,
+    create: fn(&mut Window, &mut Context<View>) -> View,
+    cx: &mut App,
+) {
+    cx.global_mut::<WindowSession>().history_requests.cancel();
+    if let Some(history) = find_window::<HistoryPanel>(cx) {
+        let _ = history.update(cx, |_, window, _| window.remove_window());
+    }
+    if let Some(window) = find_window::<View>(cx) {
+        let _ = window.update(cx, |_, window, _| window.activate_window());
+        cx.activate(true);
+        return;
+    }
+
+    let pending = opening(cx.global_mut::<WindowSession>());
+    if *pending {
+        return;
+    }
+    *pending = true;
+    let window = cx.open_window(
+        WindowOptions {
             #[cfg(target_os = "linux")]
             app_id: Some(crate::platform::desktop::APP_ID.to_owned()),
             #[cfg(target_os = "linux")]
             icon: crate::platform::desktop::window_icon(),
-            ..Default::default()
+            ..options
         },
-        |window, cx| {
-            window.set_window_title("About Clipo");
+        move |window, cx| {
+            window.set_window_title(id.title());
             crate::platform::desktop::configure_window(window, cx);
-            cx.new(|cx| AboutView::new(window, cx))
+            cx.new(|cx| create(window, cx))
         },
     );
     cx.spawn(async move |cx| {
-        let result = opening.await.map(|_| ());
-        cx.update(|cx| cx.global_mut::<WindowSession>().opening_about = false);
+        let result = window.await.map(|_| ());
+        cx.update(|cx| *opening(cx.global_mut::<WindowSession>()) = false);
         result
     })
     .detach_and_log_err(cx);

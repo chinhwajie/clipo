@@ -11,9 +11,9 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use tempfile::TempDir;
 
-#[cfg_attr(target_os = "macos", path = "updates/macos.rs")]
-#[cfg_attr(target_os = "windows", path = "updates/windows.rs")]
-#[cfg_attr(target_os = "linux", path = "updates/linux.rs")]
+#[cfg_attr(target_os = "macos", path = "macos.rs")]
+#[cfg_attr(target_os = "windows", path = "windows.rs")]
+#[cfg_attr(target_os = "linux", path = "linux.rs")]
 mod installer;
 
 #[cfg(target_os = "windows")]

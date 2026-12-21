@@ -2,11 +2,11 @@ mod resize;
 
 use gpui::{Decorations, Div, IntoElement, MouseButton, Window, div, prelude::*, px};
 
-use super::{components::button, theme::Palette};
+use crate::ui::{components::button, theme::Palette};
 
-pub(super) use resize::render as resize_edges;
+pub(in crate::ui) use resize::render as resize_edges;
 
-pub(super) fn frame(
+pub(in crate::ui) fn frame(
     window: &Window,
     title: &'static str,
     resizable: bool,

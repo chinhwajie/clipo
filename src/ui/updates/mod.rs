@@ -1,7 +1,11 @@
+pub(super) mod gpui;
+#[cfg(target_os = "linux")]
+pub(super) mod gtk;
+
 use std::{path::PathBuf, time::Duration};
 
+use ::gpui::{App, Global};
 use async_channel::Sender;
-use gpui::{App, Global};
 use semver::Version;
 
 use crate::{
@@ -41,6 +45,8 @@ pub(super) enum UpdateStatus {
 
 impl Global for UpdateStatus {}
 
+type UpdateAction = (&'static str, fn(&mut App));
+
 impl UpdateStatus {
     fn is_busy(&self) -> bool {
         matches!(
@@ -76,7 +82,7 @@ impl UpdateStatus {
         )
     }
 
-    pub fn action(&self) -> Option<(&'static str, fn(&mut App))> {
+    pub fn action(&self) -> Option<UpdateAction> {
         match self {
             Self::Downloaded { .. } => Some(("Install Update", install)),
             Self::Ready(..) => Some(("Restart Now", |cx| {
@@ -114,6 +120,17 @@ pub(super) fn initialize(cx: &mut App) {
         }
     })
     .detach();
+}
+
+pub(crate) fn check_for_updates(cx: &mut App) {
+    check(cx);
+    super::show_about(cx);
+}
+
+pub(crate) fn open_update_from_tray(cx: &mut App) {
+    if !restart_if_ready(cx) {
+        check_for_updates(cx);
+    }
 }
 
 pub(super) fn check(cx: &mut App) {
@@ -159,16 +176,7 @@ pub(super) fn check(cx: &mut App) {
             }
         } else {
             let _ = sender.try_send(UpdateStatus::Installing(package.update.version.clone()));
-            match package.install(&target) {
-                Ok(path) => UpdateStatus::Ready(package.update.version, path),
-                Err(error) => {
-                    eprintln!("Clipo update installation failed: {error:#}");
-                    UpdateStatus::Manual {
-                        update: package.update,
-                        failed: true,
-                    }
-                }
-            }
+            install_package(package, target, InstallFailure::ManualDownload)
         }
     });
 }
@@ -185,17 +193,38 @@ fn install(cx: &mut App) {
         unreachable!();
     };
     set_status(UpdateStatus::Installing(package.update.version.clone()), cx);
-    run_worker(cx, move |_| match package.install(&target) {
+    run_worker(cx, move |_| {
+        install_package(package, target, InstallFailure::Retry)
+    });
+}
+
+enum InstallFailure {
+    Retry,
+    ManualDownload,
+}
+
+fn install_package(
+    package: DownloadedUpdate,
+    target: PathBuf,
+    failure: InstallFailure,
+) -> UpdateStatus {
+    match package.install(&target) {
         Ok(path) => UpdateStatus::Ready(package.update.version, path),
         Err(error) => {
             eprintln!("Clipo update installation failed: {error:#}");
-            UpdateStatus::Downloaded {
-                package,
-                target,
-                failed: true,
+            match failure {
+                InstallFailure::Retry => UpdateStatus::Downloaded {
+                    package,
+                    target,
+                    failed: true,
+                },
+                InstallFailure::ManualDownload => UpdateStatus::Manual {
+                    update: package.update,
+                    failed: true,
+                },
             }
         }
-    });
+    }
 }
 
 pub(super) fn restart_if_ready(cx: &mut App) -> bool {

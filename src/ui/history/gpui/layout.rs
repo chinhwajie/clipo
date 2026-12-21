@@ -6,13 +6,9 @@ use gpui::{
 use crate::core::history::EntryKind;
 
 use super::HistoryPanel;
-use crate::ui::{
-    components::button,
-    theme::Palette,
-    window_manager::{history_geometry, update_history_geometry},
-};
+use crate::ui::{components::button, theme::Palette};
 
-use super::geometry::{DIVIDER_WIDTH, panes, split_for_width};
+use crate::ui::history::geometry::{self, DIVIDER_WIDTH, panes, split_for_width};
 
 const HISTORY_HEADER_CONTROL_SIZE: f32 = 28.;
 
@@ -44,12 +40,12 @@ impl HistoryPanel {
                 frame_width - resize.list_width - px(DIVIDER_WIDTH),
             )
         } else if self.show_preview {
-            let (left, available) = panes(width, history_geometry(cx).split_permille);
+            let (left, available) = panes(width, geometry::current(cx).split_permille);
             (left, available - left)
         } else {
             (width, px(0.))
         };
-        let total = self.results.len();
+        let total = self.results.rows().len();
         #[cfg(target_os = "windows")]
         let shortcut_hint = shortcut_hint(colors);
         #[cfg(not(target_os = "windows"))]
@@ -59,8 +55,8 @@ impl HistoryPanel {
             let view = entity.read(cx);
             range
                 .filter_map(|index| {
-                    let id = view.results.entry_at(index)?;
-                    let entry = view.rows.get(index)?;
+                    let entry = view.results.rows().get(index)?;
+                    let id = entry.id;
                     let (_, icon) = kind_display(entry.kind);
                     let selected = view.results.selected_index() == Some(index);
                     let thumbnail = if selected { view.image.clone() } else { None };
@@ -87,7 +83,7 @@ impl HistoryPanel {
                             .when(selected, |row| row.bg(colors.selection))
                             .on_click(move |_, _, cx| {
                                 let _ = entity.update(cx, |view, cx| {
-                                    if view.results.select_entry(index, id) {
+                                    if view.results.select(index, id) {
                                         view.message = None;
                                         view.update_preview(cx);
                                         cx.notify();
@@ -181,7 +177,7 @@ impl HistoryPanel {
                                         .items_center()
                                         .justify_center()
                                         .text_color(colors.muted)
-                                        .child(if self.searching {
+                                        .child(if self.results.searching() {
                                             "Searching…"
                                         } else if self.results.query().is_empty() {
                                             "Copy something to get started"
@@ -216,14 +212,18 @@ impl HistoryPanel {
                         message.to_owned()
                     } else if self.pending > 0 {
                         format!("Saving {}…", self.pending)
-                    } else if self.searching {
+                    } else if self.results.searching() {
                         "Searching…".to_owned()
                     } else if total == 1 {
                         "1 item".into()
                     } else {
                         format!(
                             "{total} items{}",
-                            if self.more { " · more available" } else { "" }
+                            if self.results.more() {
+                                " · more available"
+                            } else {
+                                ""
+                            }
                         )
                     }))
                     .when(!self.anchors.is_empty(), |bar| {
@@ -233,7 +233,7 @@ impl HistoryPanel {
                             ),
                         )
                     })
-                    .when(self.more, |bar| {
+                    .when(self.results.more(), |bar| {
                         bar.child(
                             button("older", "Older ›", false, colors)
                                 .on_click(cx.listener(|view, _, _, cx| view.change_page(true, cx))),
@@ -337,10 +337,10 @@ impl HistoryPanel {
                     if available <= px(0.) {
                         return;
                     }
-                    let mut geometry = history_geometry(cx);
+                    let mut geometry = geometry::current(cx);
                     geometry.split_permille =
                         split_for_width(width, event.event.position.x - px(DIVIDER_WIDTH / 2.));
-                    update_history_geometry(cx, geometry);
+                    geometry::update(cx, geometry);
                     cx.notify();
                 }),
             )
@@ -348,7 +348,7 @@ impl HistoryPanel {
     }
 
     fn preview(&self, width: Pixels, colors: Palette) -> Div {
-        let (content, metadata) = if let Some(entry) = self.selected() {
+        let (content, metadata) = if let Some(entry) = self.results.selected() {
             let (label, _) = kind_display(entry.kind);
             let content = div()
                 .id("preview-content")

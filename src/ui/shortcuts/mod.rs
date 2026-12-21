@@ -1,3 +1,9 @@
+#[cfg(target_os = "linux")]
+pub(super) mod gtk;
+mod recording;
+
+pub(super) use recording::ShortcutRecording;
+
 use gpui::{App, Global, KeyBinding, KeyBindingContextPredicate, actions};
 
 use crate::{core::settings::Settings, platform::desktop};

@@ -7,15 +7,25 @@ use gpui::{App, AsyncApp};
 use crate::{
     core::{
         history::HistoryService,
-        settings::{MIB, SearchMode, Settings, ThemeMode},
+        settings::{MIB, SearchMode, Settings, StorageLimit, ThemeMode},
     },
     platform::desktop::{gtk_taskbar_icon, taskbar_icon},
 };
 
-use super::{application_icon, edit, shortcuts, toolbar, update_controls, window};
+use crate::ui::{
+    gtk::{
+        application_icon, edit,
+        window::{self, toolbar},
+    },
+    shortcuts::{self, ShortcutRecording},
+    updates::gtk::update_controls,
+    window::WindowId,
+};
 
-pub(super) fn show(cx: &mut App) {
-    let window = window(cx, "settings", "Clipo Settings", 730, 456);
+use super::preferences::{CaptureKind, Section, storage_title};
+
+pub(in crate::ui) fn show(cx: &mut App) {
+    let window = window::create(cx, WindowId::Settings, 730, 456);
     window.set_size_request(630, 354);
     let settings = cx.global::<Settings>().clone();
     let app = cx.to_async();
@@ -51,10 +61,10 @@ pub(super) fn show(cx: &mut App) {
         let weak_window = window.downgrade();
         let async_app = app.clone();
         row.connect_active_notify(move |_| {
-            if !cb_sync.get() {
-                if let Some(window) = weak_window.upgrade() {
-                    async_app.update(|cx| gtk_taskbar_icon::toggle(window.upcast_ref(), cx));
-                }
+            if !cb_sync.get()
+                && let Some(window) = weak_window.upgrade()
+            {
+                async_app.update(|cx| gtk_taskbar_icon::toggle(window.upcast_ref(), cx));
             }
         });
         let row_ref = row.downgrade();
@@ -87,33 +97,26 @@ pub(super) fn show(cx: &mut App) {
         |s, selected| s.search_mode = [SearchMode::Contains, SearchMode::StartsWith][selected],
     ));
     add_shortcut(&window, &behavior, &settings, &app);
-    stack.add_titled(&general, Some("general"), "General");
 
     let capture = adw::PreferencesPage::new();
     let types = adw::PreferencesGroup::new();
-    types.add(&switch(
-        "Text and links",
-        "Keep copied text and web addresses.",
-        settings.save_text,
-        &app,
-        |s, enabled| s.save_text = enabled,
-    ));
-    types.add(&switch(
-        "Images",
-        "Keep screenshots and copied images.",
-        settings.save_images,
-        &app,
-        |s, enabled| s.save_images = enabled,
-    ));
-    types.add(&switch(
-        "Files",
-        "Keep references to copied files and folders.",
-        settings.save_files,
-        &app,
-        |s, enabled| s.save_files = enabled,
-    ));
+    for kind in CaptureKind::ALL {
+        let (title, help) = match kind {
+            CaptureKind::Text => ("Text and links", "Keep copied text and web addresses."),
+            CaptureKind::Images => ("Images", "Keep screenshots and copied images."),
+            CaptureKind::Files => ("Files", "Keep references to copied files and folders."),
+        };
+        types.add(&switch(
+            title,
+            help,
+            kind.enabled(&settings),
+            &app,
+            move |settings, enabled| {
+                kind.set_enabled(settings, enabled);
+            },
+        ));
+    }
     capture.add(&types);
-    stack.add_titled(&capture, Some("capture"), "Capture");
 
     let storage = adw::PreferencesPage::new();
     let limits = adw::PreferencesGroup::builder()
@@ -141,29 +144,10 @@ pub(super) fn show(cx: &mut App) {
         let _ = &subscription;
     });
     limits.add(&usage);
-    limits.add(&limit(
-        "Write buffer (MiB)",
-        settings.buffer_mib,
-        64,
-        &app,
-        |s, value| s.buffer_mib = value,
-    ));
-    limits.add(&limit(
-        "Saved content (MiB)",
-        settings.storage_mib,
-        4096,
-        &app,
-        |s, value| s.storage_mib = value,
-    ));
-    limits.add(&limit(
-        "History length",
-        settings.max_entries,
-        50_000,
-        &app,
-        |s, value| s.max_entries = value,
-    ));
+    for option in StorageLimit::ALL {
+        limits.add(&limit(option, &settings, &app));
+    }
     storage.add(&limits);
-    stack.add_titled(&storage, Some("storage"), "Storage");
 
     let updates = adw::PreferencesPage::new();
     let checks = adw::PreferencesGroup::new();
@@ -176,36 +160,58 @@ pub(super) fn show(cx: &mut App) {
     ));
     checks.add(&update_controls(cx, None));
     updates.add(&checks);
-    stack.add_titled(&updates, Some("updates"), "Updates");
+    stack.add_titled(
+        &general,
+        Some(Section::General.name()),
+        Section::General.title(),
+    );
+    stack.add_titled(
+        &capture,
+        Some(Section::Capture.name()),
+        Section::Capture.title(),
+    );
+    stack.add_titled(
+        &storage,
+        Some(Section::Storage.name()),
+        Section::Storage.title(),
+    );
+    stack.add_titled(
+        &updates,
+        Some(Section::Updates.name()),
+        Section::Updates.title(),
+    );
 
     let navigation = gtk::ListBox::new();
     navigation.add_css_class("navigation-sidebar");
     navigation.set_selection_mode(gtk::SelectionMode::Single);
     navigation.set_size_request(148, -1);
-    let pages = [
-        ("general", "General", "preferences-system-symbolic"),
-        ("capture", "Capture", "edit-paste-symbolic"),
-        ("storage", "Storage", "drive-harddisk-symbolic"),
-        ("updates", "Updates", "software-update-available-symbolic"),
-    ];
-    for (_, title, icon) in pages {
+    for page in Section::ALL {
+        let icon = match page {
+            Section::General => "preferences-system-symbolic",
+            Section::Capture => "edit-paste-symbolic",
+            Section::Storage => "drive-harddisk-symbolic",
+            Section::Updates => "software-update-available-symbolic",
+        };
         let item = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         item.set_size_request(-1, 28);
         item.append(&gtk::Image::from_icon_name(icon));
-        item.append(&gtk::Label::new(Some(title)));
+        item.append(&gtk::Label::new(Some(page.title())));
         navigation.append(&item);
     }
     navigation.select_row(navigation.row_at_index(0).as_ref());
-    let heading = gtk::Label::builder().label("General").xalign(0.).build();
+    let heading = gtk::Label::builder()
+        .label(Section::General.title())
+        .xalign(0.)
+        .build();
     heading.add_css_class("title-2");
     heading.set_margin_top(16);
     heading.set_margin_start(36);
     let active = stack.clone();
     let section = heading.clone();
     navigation.connect_row_selected(move |_, row| {
-        if let Some((page, title, _)) = row.and_then(|row| pages.get(row.index() as usize)) {
-            active.set_visible_child_name(page);
-            section.set_label(title);
+        if let Some(page) = row.and_then(|row| Section::ALL.get(row.index() as usize)) {
+            active.set_visible_child_name(page.name());
+            section.set_label(page.title());
         }
     });
 
@@ -235,7 +241,7 @@ fn switch(
     help: &str,
     active: bool,
     app: &AsyncApp,
-    update: fn(&mut Settings, bool),
+    update: impl Fn(&mut Settings, bool) + 'static,
 ) -> adw::SwitchRow {
     let row = adw::SwitchRow::builder()
         .title(title)
@@ -270,24 +276,23 @@ fn choices(
     row
 }
 
-fn limit(
-    title: &str,
-    value: usize,
-    maximum: usize,
-    app: &AsyncApp,
-    update: fn(&mut Settings, usize),
-) -> adw::ActionRow {
-    let input = gtk::SpinButton::with_range(1., maximum as f64, 1.);
-    input.set_value(value as f64);
+fn limit(option: StorageLimit, settings: &Settings, app: &AsyncApp) -> adw::ActionRow {
+    let input = gtk::SpinButton::with_range(StorageLimit::MIN as f64, option.max() as f64, 1.);
+    input.set_value(option.get(settings) as f64);
     input.set_valign(gtk::Align::Center);
+    let name = storage_title(option);
+    let title = match option {
+        StorageLimit::Entries => name.to_owned(),
+        _ => format!("{name} (MiB)"),
+    };
     let row = adw::ActionRow::builder().title(title).build();
     row.add_suffix(&input);
     row.set_activatable_widget(Some(&input));
     let app = app.clone();
     input.connect_value_changed(move |input| {
         edit(&app, |settings| {
-            update(settings, input.value_as_int() as usize)
-        })
+            option.set(settings, input.value_as_int() as usize)
+        });
     });
     row
 }
@@ -306,40 +311,41 @@ fn add_shortcut(
     row.add_suffix(&record);
     row.add_suffix(&clear);
     group.add(&row);
-    let recording = Rc::new(Cell::new(false));
+    let recording = Rc::new(Cell::new(ShortcutRecording::Idle));
     let active = recording.clone();
     record.connect_clicked(move |button| {
-        active.set(true);
+        active.set(ShortcutRecording::Waiting);
         button.set_label("Press shortcut…");
     });
+    let clear_recording = recording.clone();
     let listener = gtk::EventControllerKey::new();
     listener.set_propagation_phase(gtk::PropagationPhase::Capture);
     let button = record.downgrade();
     let context = app.clone();
     listener.connect_key_pressed(move |_, key, _, modifiers| {
-        if !recording.get() {
+        if !recording.get().is_active() {
             return glib::Propagation::Proceed;
         }
         let Some(button) = button.upgrade() else {
             return glib::Propagation::Proceed;
         };
         context.update(|cx| {
-            if key == gdk::Key::Escape {
-                recording.set(false);
-                button.set_label(
+            let mut state = recording.get();
+            state.handle_key(
+                key == gdk::Key::Escape,
+                || shortcuts::gtk::binding(key, modifiers),
+                cx,
+            );
+            recording.set(state);
+            match state {
+                ShortcutRecording::Idle => button.set_label(
                     cx.global::<Settings>()
                         .history_shortcut
                         .as_deref()
                         .unwrap_or("Record"),
-                );
-            } else if let Some(binding) = shortcut(key, modifiers) {
-                match shortcuts::change_history_shortcut(Some(binding.clone()), cx) {
-                    Ok(()) => {
-                        recording.set(false);
-                        button.set_label(&binding);
-                    }
-                    Err(_) => button.set_label("Unavailable. Try another."),
-                }
+                ),
+                ShortcutRecording::Rejected => button.set_label("Unavailable. Try another."),
+                ShortcutRecording::Waiting => {}
             }
         });
         glib::Propagation::Stop
@@ -349,46 +355,9 @@ fn add_shortcut(
     clear.connect_clicked(move |_| {
         context.update(|cx| {
             if shortcuts::change_history_shortcut(None, cx).is_ok() {
+                clear_recording.set(ShortcutRecording::Idle);
                 record.set_label("Record");
             }
         });
     });
-}
-
-pub(super) fn shortcut(key: gdk::Key, modifiers: gdk::ModifierType) -> Option<String> {
-    let mut parts = Vec::new();
-    for (mask, name) in [
-        (gdk::ModifierType::CONTROL_MASK, "ctrl"),
-        (gdk::ModifierType::ALT_MASK, "alt"),
-        (gdk::ModifierType::SHIFT_MASK, "shift"),
-        (gdk::ModifierType::SUPER_MASK, "super"),
-    ] {
-        if modifiers.contains(mask) {
-            parts.push(name);
-        }
-    }
-    if !parts
-        .iter()
-        .any(|part| matches!(*part, "ctrl" | "alt" | "super"))
-    {
-        return None;
-    }
-    let key = key.to_lower();
-    let key_name = key
-        .to_unicode()
-        .filter(|ch| !ch.is_control())
-        .map(|ch| {
-            if ch == ' ' {
-                "space".to_owned()
-            } else {
-                ch.to_string()
-            }
-        })
-        .or_else(|| {
-            key.name()
-                .filter(|name| name.starts_with('F') && name[1..].parse::<u8>().is_ok())
-                .map(|name| name.to_lowercase())
-        })?;
-    parts.push(key_name.as_str());
-    Some(parts.join("-"))
 }

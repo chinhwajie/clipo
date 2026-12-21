@@ -2,21 +2,11 @@
 //! Its public query is the last committed text. Clear resets both the native
 //! editor and that query. Commands and text changes reach the panel in order.
 
-use gpui::Keystroke;
+use ::gpui::Keystroke;
 
-#[cfg(target_os = "linux")]
-mod linux;
-#[cfg(target_os = "macos")]
-mod macos;
-#[cfg(any(target_os = "macos", target_os = "windows"))]
-mod native;
-#[cfg(target_os = "windows")]
-mod windows;
+mod gpui;
 
-#[cfg(target_os = "linux")]
-pub(super) use linux::SearchField;
-#[cfg(any(target_os = "macos", target_os = "windows"))]
-pub(super) use native::SearchField;
+pub(super) use self::gpui::SearchField;
 
 /// History panel commands emitted by an editor when its input method has
 /// finished handling the key. Editing and composition belong to the editor.
@@ -30,7 +20,7 @@ pub(super) enum SearchCommand {
     Cancel,
 }
 
-enum HistoryKey {
+pub(super) enum HistoryKey {
     Up,
     Down,
     Enter,
@@ -58,7 +48,7 @@ impl SearchCommand {
 }
 
 impl HistoryKey {
-    fn command(self, state: impl FnOnce() -> EditorState) -> Option<SearchCommand> {
+    pub(super) fn command(self, state: impl FnOnce() -> EditorState) -> Option<SearchCommand> {
         if matches!(self, Self::Left | Self::Right) {
             let EditorState { has_text, modified } = state();
             if has_text || modified {
@@ -76,9 +66,9 @@ impl HistoryKey {
     }
 }
 
-struct EditorState {
-    has_text: bool,
-    modified: bool,
+pub(super) struct EditorState {
+    pub has_text: bool,
+    pub modified: bool,
 }
 
 pub(super) enum SearchEvent {
