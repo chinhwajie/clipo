@@ -41,6 +41,24 @@ Open Clipo, copy something in another app, and use the history shortcut. Type to
 | First or last page | `⌘ + ↑` / `⌘ + ↓` | `Ctrl + ↑` / `Ctrl + ↓` |
 | Copy selected item | `Enter` | `Enter` |
 
+## macOS benchmarks
+
+Measured on a MacBook Pro with an Apple M1 Pro, 16 GB of RAM, and macOS 26.7.3, connected to power. Both apps ran natively on ARM64.
+
+| Metric | Clipo 0.2.8 | Maccy 2.8.0 |
+| --- | ---: | ---: |
+| Warm launch, median | 168.6 ms | 253.5 ms |
+| Shortcut to first visible history window, median | 81.6 ms | 62.6 ms |
+| Shortcut to stable history window, median | 314.8 ms | 545.8 ms |
+| Idle physical memory footprint, median | 13.5 MiB | 43.0 MiB |
+| Idle resident memory (RSS), median | 76.1 MiB | 144.9 MiB |
+| CPU time over 60 seconds idle | 0.56 ms | 0.73 ms |
+| Installed app bundle disk usage | 25.4 MiB | 11.0 MiB |
+
+Warm launch measures the time from the launch request until AppKit reports launch complete, over 10 runs per app. History window timings use six runs per app after one warm-up. The stability metric measures from the shortcut press to the last visible change before a 110 ms quiet period. It includes visible animation and excludes the confirmation period.
+
+The history tests used each app's existing settings and local history. Clipo was measured from app-filtered screen frames and Maccy from display frames cropped to its history window. Idle memory was sampled once per second for 60 seconds. That interval was too short to rank CPU usage or battery life. The installed Clipo bundle is ARM64-only, while Maccy's also contains x86-64 code.
+
 ## License
 
 [MIT](LICENSE)
