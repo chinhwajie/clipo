@@ -29,6 +29,7 @@ use crate::ui::{
     search::{SearchCommand, SearchEvent, SearchField},
     shortcuts::{CloseWindow, FocusSearch, HISTORY_KEY_CONTEXT},
     theme::{self, Palette, observe_system_appearance},
+    window::HISTORY_WINDOW_MOVABLE,
 };
 
 struct PreviewResize {
@@ -602,6 +603,9 @@ impl Render for HistoryPanel {
                     .gap_2()
                     .border_b_1()
                     .border_color(colors.border)
+                    .when(HISTORY_WINDOW_MOVABLE, |header| {
+                        header.child(layout::window_drag_handle(colors))
+                    })
                     .child(self.search_bar(colors, cx))
                     .child(self.preview_toggle(colors, cx)),
             )

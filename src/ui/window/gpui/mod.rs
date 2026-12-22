@@ -25,7 +25,7 @@ use crate::ui::{
     settings::SettingsView,
 };
 
-use super::WindowId;
+use super::{HISTORY_WINDOW_MOVABLE, WindowId};
 
 struct WindowSession {
     history_requests: HistoryRequests,
@@ -180,7 +180,8 @@ fn open_history(
             },
             focus: false,
             show: !cfg!(target_os = "macos"),
-            is_movable: false,
+            is_movable: HISTORY_WINDOW_MOVABLE,
+            app_owns_titlebar_drag: cfg!(target_os = "macos"),
             is_resizable: true,
             window_decorations: Some(if cfg!(target_os = "linux") {
                 WindowDecorations::Server

@@ -23,6 +23,35 @@ impl Render for DividerDrag {
     }
 }
 
+pub(super) fn window_drag_handle(colors: Palette) -> Div {
+    let handle = div()
+        .w(px(24.))
+        .h(px(HISTORY_HEADER_CONTROL_SIZE))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .gap(px(3.))
+        .rounded(px(4.))
+        .cursor(CursorStyle::OpenHand)
+        .hover(move |handle| handle.bg(colors.hover))
+        .children((0..2).map(|_| {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .children((0..3).map(|_| div().size(px(2.)).rounded_full().bg(colors.muted)))
+        }));
+
+    #[cfg(target_os = "windows")]
+    let handle = handle.window_control_area(gpui::WindowControlArea::Drag);
+    #[cfg(target_os = "macos")]
+    let handle = handle.on_mouse_down(gpui::MouseButton::Left, |_, window, _| {
+        window.start_window_move();
+    });
+    handle
+}
+
 impl HistoryPanel {
     pub(super) fn render_history(
         &self,

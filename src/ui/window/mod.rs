@@ -13,6 +13,9 @@ pub(super) use self::gpui::initialize;
 #[cfg(target_os = "macos")]
 pub(crate) use self::gpui::{dismiss_history_on_app_switch, quit_from_shortcut};
 
+pub(super) const HISTORY_WINDOW_MOVABLE: bool =
+    cfg!(any(target_os = "windows", target_os = "macos"));
+
 #[derive(Clone, Copy)]
 pub(super) enum WindowId {
     History,
