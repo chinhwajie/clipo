@@ -820,7 +820,7 @@ dependencies = [
 
 [[package]]
 name = "clipo"
-version = "0.2.8"
+version = "0.2.9"
 dependencies = [
  "accessibility-sys",
  "anyhow",
