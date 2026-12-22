@@ -445,7 +445,7 @@ impl HistoryPanel {
             position.apply(window);
         }
         self.focus_search(window, cx);
-        window.activate_window();
+        crate::platform::desktop::activate_history_window(window, cx);
     }
 
     #[cfg(target_os = "macos")]

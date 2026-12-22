@@ -10,8 +10,8 @@ use ::windows::{
                 DestroyIcon, GWL_EXSTYLE, GetWindowLongPtrW, HICON, ICON_BIG, ICON_SMALL,
                 IMAGE_ICON, IsIconic, IsWindowVisible, LR_DEFAULTCOLOR, LoadImageW, SM_CXICON,
                 SM_CXSMICON, SM_CYICON, SM_CYSMICON, SW_HIDE, SW_SHOWMINNOACTIVE, SW_SHOWNA,
-                SendMessageW, SetWindowLongPtrW, ShowWindow, WM_SETICON, WS_EX_APPWINDOW,
-                WS_EX_TOOLWINDOW,
+                SendMessageW, SetForegroundWindow, SetWindowLongPtrW, ShowWindow, WM_SETICON,
+                WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
             },
         },
     },
@@ -119,6 +119,21 @@ fn hwnd(window: &Window) -> Option<HWND> {
         return None;
     };
     Some(HWND(handle.hwnd.get() as *mut _))
+}
+
+pub(super) fn activate_history_window(window: &Window, cx: &App) {
+    let window = window.window_handle();
+    let mut app = cx.to_async();
+    cx.foreground_executor()
+        .spawn(async move {
+            let Ok(Some(hwnd)) = window.update(&mut app, |_, window, _| hwnd(window)) else {
+                return;
+            };
+            // Activate outside the app update because Win32 can dispatch input
+            // synchronously back into GPUI.
+            let _ = unsafe { SetForegroundWindow(hwnd) };
+        })
+        .detach();
 }
 
 fn update_taskbar(windows: &[HWND], hidden: bool) -> Change {

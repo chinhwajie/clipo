@@ -69,6 +69,13 @@ pub(crate) fn configure_window(window: &mut Window, cx: &App) {
     taskbar_icon::window_opened(window, cx);
 }
 
+pub(crate) fn activate_history_window(window: &Window, _cx: &App) {
+    #[cfg(target_os = "windows")]
+    windows::activate_history_window(window, _cx);
+    #[cfg(not(target_os = "windows"))]
+    window.activate_window();
+}
+
 pub(crate) fn initialize(cx: &mut App) -> Receiver<DesktopEvent> {
     #[cfg(target_os = "macos")]
     macos::set_unbundled_application_icon();

@@ -209,7 +209,7 @@ fn open_history(
                 crate::platform::desktop::configure_window(window, cx);
                 enable_history_resize(window);
                 position.apply(window);
-                window.activate_window();
+                crate::platform::desktop::activate_history_window(window, cx);
                 activate_panel_application(cx);
             }
             cx.new(|cx| HistoryPanel::new(previous_app, window, cx))
