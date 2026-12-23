@@ -1,22 +1,18 @@
 name: Package Clipo
+run-name: ${{ github.event.schedule == '27 12 * * *' && 'Warm Clipo build caches' || github.event.schedule == '17 13 * * *' && 'Publish queued Clipo release' || 'Package Clipo on demand' }}
 
 on:
+  schedule:
+    - cron: '27 12 * * *'
+      timezone: Asia/Shanghai
+    - cron: '17 13 * * *'
+      timezone: Asia/Shanghai
   workflow_dispatch:
     inputs:
       warm_cache_only:
         description: Build release dependencies on main without packaging
         type: boolean
         default: false
-  push:
-    branches:
-      - main
-    tags:
-      - 'v*'
-    paths:
-      - Cargo.toml
-      - Cargo.lock
-      - .github/workflows/package.yml
-      - packaging/linux/install-build-deps.sh
 
 permissions:
   contents: read
@@ -29,44 +25,44 @@ env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
   RUSTUP_TOOLCHAIN: stable
-  PACKAGE_ARTIFACTS: ${{ github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && !inputs.warm_cache_only) }}
 
 jobs:
   metadata:
     runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: read
     outputs:
-      version: ${{ steps.version.outputs.version }}
+      commit: ${{ steps.plan.outputs.commit }}
+      mode: ${{ steps.plan.outputs.mode }}
+      release_tag: ${{ steps.plan.outputs.release_tag }}
+      version: ${{ steps.plan.outputs.version }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
+          fetch-depth: 0
           persist-credentials: false
-      - id: version
-        run: |
-          python3 - <<'PY'
-          import os
-          import re
-          import tomllib
-
-          with open("Cargo.toml", "rb") as manifest:
-              version = tomllib.load(manifest)["package"]["version"]
-          if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
-              raise SystemExit("Packaging expects a numeric major.minor.patch version")
-          if os.environ["GITHUB_REF_TYPE"] == "tag" and os.environ["GITHUB_REF_NAME"] != f"v{version}":
-              raise SystemExit(f"Release tag must match Cargo.toml: v{version}")
-          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
-              print(f"version={version}", file=output)
-          PY
+      - id: plan
+        name: Select commit and package mode
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SCHEDULE: ${{ github.event.schedule }}
+          WARM_CACHE_ONLY: ${{ inputs.warm_cache_only }}
+        run: python3 .github/scripts/plan-package.py
 
   macos:
     needs: metadata
+    if: needs.metadata.outputs.commit != ''
     runs-on: macos-15
-    timeout-minutes: ${{ (github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && !inputs.warm_cache_only)) && 5 || 25 }}
+    timeout-minutes: ${{ needs.metadata.outputs.mode == 'package' && 5 || 25 }}
     env:
       MACOSX_DEPLOYMENT_TARGET: '13.0'
+      PACKAGE_ARTIFACTS: ${{ needs.metadata.outputs.mode != 'warm' }}
       PACKAGE_VERSION: ${{ needs.metadata.outputs.version }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
+          ref: ${{ needs.metadata.outputs.commit }}
           persist-credentials: false
       - run: rustup target add --toolchain stable aarch64-apple-darwin
       - name: Restore Rust build cache
@@ -74,7 +70,7 @@ jobs:
         with:
           key: release-aarch64-apple-darwin
           cache-bin: false
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.ref == 'refs/heads/main' && needs.metadata.outputs.release_tag == '' }}
       - run: cargo +stable build --locked --release --target aarch64-apple-darwin
       - if: env.PACKAGE_ARTIFACTS == 'true'
         run: bash packaging/macos/package.sh target/aarch64-apple-darwin/release/clipo dist "$PACKAGE_VERSION"
@@ -89,14 +85,17 @@ jobs:
 
   windows:
     needs: metadata
+    if: needs.metadata.outputs.commit != ''
     runs-on: windows-2025
-    timeout-minutes: ${{ (github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && !inputs.warm_cache_only)) && 5 || 25 }}
+    timeout-minutes: ${{ needs.metadata.outputs.mode == 'package' && 5 || 25 }}
     env:
+      PACKAGE_ARTIFACTS: ${{ needs.metadata.outputs.mode != 'warm' }}
       PACKAGE_VERSION: ${{ needs.metadata.outputs.version }}
       RUSTFLAGS: -C target-feature=+crt-static
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
+          ref: ${{ needs.metadata.outputs.commit }}
           persist-credentials: false
       - run: rustup target add --toolchain stable x86_64-pc-windows-msvc
       - name: Restore Rust build cache
@@ -104,7 +103,7 @@ jobs:
         with:
           key: release-x86_64-pc-windows-msvc
           cache-bin: false
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.ref == 'refs/heads/main' && needs.metadata.outputs.release_tag == '' }}
       - run: cargo +stable build --locked --release --target x86_64-pc-windows-msvc
       - name: Build and smoke-test the installer
         if: env.PACKAGE_ARTIFACTS == 'true'
@@ -141,13 +140,16 @@ jobs:
 
   linux:
     needs: metadata
+    if: needs.metadata.outputs.commit != ''
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ (github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && !inputs.warm_cache_only)) && 5 || 25 }}
+    timeout-minutes: ${{ needs.metadata.outputs.mode == 'package' && 5 || 25 }}
     env:
+      PACKAGE_ARTIFACTS: ${{ needs.metadata.outputs.mode != 'warm' }}
       PACKAGE_VERSION: ${{ needs.metadata.outputs.version }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
+          ref: ${{ needs.metadata.outputs.commit }}
           persist-credentials: false
       - name: Identify the Ubuntu runner image
         id: ubuntu-image
@@ -165,7 +167,7 @@ jobs:
           CLIPO_PACKAGE_ARTIFACTS="$PACKAGE_ARTIFACTS"
           GITHUB_ACTIONS=true bash packaging/linux/install-build-deps.sh pkexec polkitd
       - name: Save Linux package downloads from main
-        if: github.ref == 'refs/heads/main' && steps.ubuntu-image.outputs.version != '' && steps.apt-cache.outputs.cache-hit != 'true'
+        if: github.ref == 'refs/heads/main' && needs.metadata.outputs.release_tag == '' && steps.ubuntu-image.outputs.version != '' && steps.apt-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
           path: ${{ runner.temp }}/clipo-linux-debs
@@ -176,7 +178,7 @@ jobs:
         with:
           key: release-x86_64-unknown-linux-gnu-${{ steps.ubuntu-image.outputs.version }}
           cache-bin: false
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.ref == 'refs/heads/main' && needs.metadata.outputs.release_tag == '' }}
       - run: cargo +stable build --locked --release --target x86_64-unknown-linux-gnu
       - if: env.PACKAGE_ARTIFACTS == 'true'
         run: bash packaging/linux/package.sh target/x86_64-unknown-linux-gnu/release/clipo dist "$PACKAGE_VERSION"
@@ -199,7 +201,7 @@ jobs:
           retention-days: 7
 
   release:
-    if: github.event_name == 'push' && github.ref_type == 'tag'
+    if: needs.metadata.outputs.release_tag != ''
     needs: [metadata, macos, windows, linux]
     runs-on: ubuntu-24.04
     permissions:
@@ -207,6 +209,8 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       PACKAGE_VERSION: ${{ needs.metadata.outputs.version }}
+      RELEASE_COMMIT: ${{ needs.metadata.outputs.commit }}
+      RELEASE_TAG: ${{ needs.metadata.outputs.release_tag }}
     steps:
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
@@ -216,11 +220,17 @@ jobs:
       - name: Publish release
         working-directory: dist
         run: |
+          tag_commit="$(gh api "repos/$GITHUB_REPOSITORY/commits/refs%2Ftags%2F$RELEASE_TAG" --jq '.sha')"
+          if [[ "$tag_commit" != "$RELEASE_COMMIT" ]]; then
+            echo "::error::The release tag moved after the build started."
+            exit 1
+          fi
+
           packages=(
             "Clipo-${PACKAGE_VERSION}-macos-arm64.dmg"
             "Clipo-${PACKAGE_VERSION}-windows-amd64.exe"
             "clipo_${PACKAGE_VERSION}_amd64.deb"
           )
           sha256sum "${packages[@]}" > SHA256SUMS.txt
-          gh release create "$GITHUB_REF_NAME" "${packages[@]}" SHA256SUMS.txt \
+          gh release create "$RELEASE_TAG" "${packages[@]}" SHA256SUMS.txt \
             --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --title "Clipo $PACKAGE_VERSION"
