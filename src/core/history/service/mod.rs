@@ -185,7 +185,7 @@ impl SharedHistory {
     fn notify(&self) {
         let _ = self.changed.try_send(());
     }
-    fn payload(&self, reader: &HistoryReader, id: EntryId) -> anyhow::Result<Arc<Payload>> {
+    fn payload(&self, reader: &mut HistoryReader, id: EntryId) -> anyhow::Result<Arc<Payload>> {
         let pending = self
             .lock()
             .pending()

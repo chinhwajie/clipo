@@ -1,21 +1,24 @@
 mod deduplication;
+mod migrations;
+mod queries;
 mod reader;
 mod writer;
 
 #[cfg(test)]
 mod tests;
 
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
-use rusqlite::Row;
-
-use super::{EntryId, EntryKind, EntrySummary};
+use sqlx::{
+    SqliteConnection,
+    sqlite::{SqliteAutoVacuum, SqliteConnectOptions, SqliteJournalMode, SqliteSynchronous},
+};
 
 pub(super) use reader::HistoryReader;
 pub(super) use writer::HistoryWriter;
-
-const COPY_ORDER: &str = "COALESCE(copy_order, id)";
-const COLUMNS: &str = "id, kind, label, preview, shortened, bytes, COALESCE(copy_order, id)";
 
 #[derive(Clone, Copy, Default)]
 pub(crate) struct StorageStats {
@@ -23,24 +26,44 @@ pub(crate) struct StorageStats {
     pub bytes: usize,
 }
 
+fn connection_options(root: &Path) -> SqliteConnectOptions {
+    SqliteConnectOptions::new()
+        .filename(root.join("history.sqlite3"))
+        .pragma("cache_size", "-2048")
+        .row_buffer_size(4)
+}
+
+async fn open_writer(root: &Path) -> sqlx::Result<SqliteConnection> {
+    use sqlx::ConnectOptions;
+
+    connection_options(root)
+        .create_if_missing(true)
+        .auto_vacuum(SqliteAutoVacuum::Incremental)
+        .journal_mode(SqliteJournalMode::Wal)
+        .synchronous(SqliteSynchronous::Full)
+        .busy_timeout(Duration::from_millis(180))
+        .connect()
+        .await
+}
+
 fn object_path(objects: &Path, id: u64) -> PathBuf {
     objects.join(format!("{id}.image"))
 }
 
-fn summary(row: &Row<'_>) -> rusqlite::Result<EntrySummary> {
-    let kind = match row.get::<_, String>(1)?.as_str() {
-        "text" => EntryKind::Text,
-        "link" => EntryKind::Link,
-        "files" => EntryKind::Files,
-        _ => EntryKind::Image,
-    };
-    Ok(EntrySummary {
-        id: EntryId(row.get(0)?),
-        kind,
-        row_preview: row.get::<_, String>(2)?.into(),
-        preview: row.get::<_, String>(3)?.into(),
-        preview_truncated: row.get(4)?,
-        byte_count: row.get(5)?,
-        copy_order: row.get(6)?,
-    })
+#[cfg(test)]
+pub(super) mod test_db {
+    use super::{Path, SqliteConnection, connection_options};
+    use futures_lite::future::block_on;
+    use sqlx::ConnectOptions;
+
+    pub(in crate::core::history) fn connect(root: &Path) -> sqlx::Result<SqliteConnection> {
+        block_on(connection_options(root).create_if_missing(true).connect())
+    }
+
+    pub(in crate::core::history) fn execute(
+        conn: &mut SqliteConnection,
+        sql: &'static str,
+    ) -> sqlx::Result<()> {
+        block_on(sqlx::raw_sql(sql).execute(conn)).map(|_| ())
+    }
 }

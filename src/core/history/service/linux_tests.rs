@@ -1,5 +1,5 @@
 use super::*;
-use crate::core::history::EntryKind;
+use crate::core::history::{EntryKind, storage::test_db};
 use std::{
     io::{BufRead, BufReader, Write},
     path::Path,
@@ -157,8 +157,8 @@ fn top_after_check(service: &HistoryService, kind: EntryKind, bytes: usize) -> E
 fn linux_clipboard_round_trip() {
     let root = tempfile::tempdir().unwrap();
     let service = start(root.path());
-    let database = rusqlite::Connection::open(root.path().join("history.sqlite3")).unwrap();
-    database.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let mut database = test_db::connect(root.path()).unwrap();
+    test_db::execute(&mut database, "BEGIN IMMEDIATE").unwrap();
     let text = format!("Long copy 中文\n{}END", "a".repeat(350 * 1024));
     let text_mime = if wayland() {
         "text/plain;charset=utf-8"
@@ -173,7 +173,7 @@ fn linux_clipboard_round_trip() {
     service.copy(text_id).recv_blocking().unwrap().unwrap();
     assert_external_contents(text_mime, text.as_bytes());
     drop(text_owner);
-    database.execute_batch("ROLLBACK").unwrap();
+    test_db::execute(&mut database, "ROLLBACK").unwrap();
 
     let bytes = include_bytes!(concat!(
         env!("CARGO_MANIFEST_DIR"),

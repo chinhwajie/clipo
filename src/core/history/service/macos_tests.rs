@@ -1,9 +1,11 @@
 use super::*;
-use crate::{core::history::EntryKind, platform::clipboard::Board};
+use crate::{
+    core::history::{EntryKind, storage::test_db},
+    platform::clipboard::Board,
+};
 use objc2::rc::Retained;
 use objc2_app_kit::NSPasteboard;
 use objc2_foundation::{NSData, NSString};
-use rusqlite::Connection;
 use std::{
     fs,
     path::Path,
@@ -66,8 +68,8 @@ fn immediate_open_beats_poll_and_stalled_sqlite_commit() {
         let root = tempfile::tempdir().unwrap();
         let board = test_pasteboard(root.path());
         let service = start(root.path(), &board.name().to_string());
-        let db = Connection::open(root.path().join("history.sqlite3")).unwrap();
-        db.execute_batch("BEGIN IMMEDIATE").unwrap();
+        let mut db = test_db::connect(root.path()).unwrap();
+        test_db::execute(&mut db, "BEGIN IMMEDIATE").unwrap();
         let timer = Instant::now();
         for (index, size) in [100 * 1024, MIB].into_iter().enumerate() {
             let prefix = format!("Version {index} 中文");
@@ -95,7 +97,7 @@ fn immediate_open_beats_poll_and_stalled_sqlite_commit() {
             );
         }
         thread::sleep(Duration::from_millis(500).saturating_sub(timer.elapsed()));
-        db.execute_batch("COMMIT").unwrap();
+        test_db::execute(&mut db, "COMMIT").unwrap();
         service.check_now();
         let saved = wait(&service, |s| {
             !s.checking && s.pending == 0 && s.saved.count == 2
@@ -412,8 +414,9 @@ fn repeated_and_replayed_copies_move_to_the_top_without_duplicates() {
         let b = original.page.rows[0].id;
         let old_a_order = original.page.rows[1].copy_order;
 
-        let db = Connection::open(root.path().join("history.sqlite3")).unwrap();
-        db.execute_batch(
+        let mut db = test_db::connect(root.path()).unwrap();
+        test_db::execute(
+            &mut db,
             "CREATE TRIGGER reject_reinsert BEFORE INSERT ON payload
                 BEGIN SELECT RAISE(ABORT, 'payload rewritten'); END;
              CREATE TRIGGER reject_delete BEFORE DELETE ON payload
@@ -422,7 +425,7 @@ fn repeated_and_replayed_copies_move_to_the_top_without_duplicates() {
                 BEGIN SELECT RAISE(ABORT, 'payload updated'); END;",
         )
         .unwrap();
-        db.execute_batch("BEGIN IMMEDIATE").unwrap();
+        test_db::execute(&mut db, "BEGIN IMMEDIATE").unwrap();
         text(&board, "A");
         service.check_now();
         let pending = wait(&service, |state| !state.checking && state.pending == 1);
@@ -436,7 +439,7 @@ fn repeated_and_replayed_copies_move_to_the_top_without_duplicates() {
             .unwrap();
         assert_eq!(searched.rows.len(), 1);
         assert_eq!(searched.rows[0].id, pending.page.rows[0].id);
-        db.execute_batch("COMMIT").unwrap();
+        test_db::execute(&mut db, "COMMIT").unwrap();
         let saved = wait(&service, |state| state.pending == 0);
         assert_eq!(saved.saved.count, 2);
         assert_eq!(labels(&saved), ["A", "B"]);

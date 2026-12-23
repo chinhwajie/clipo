@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE history SET copied_ms=?, copy_order=? WHERE id=? AND COALESCE(copy_order,id) < ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "96c2e8d062ed24dd92c402f8089e3b14e7240fbc896e0c8dc44c7eca493a50c4"
+}

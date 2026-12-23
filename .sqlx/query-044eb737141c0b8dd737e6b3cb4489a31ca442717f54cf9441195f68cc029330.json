@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM history WHERE COALESCE(copy_order,id)<=?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "044eb737141c0b8dd737e6b3cb4489a31ca442717f54cf9441195f68cc029330"
+}

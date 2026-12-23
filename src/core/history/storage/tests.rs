@@ -1,13 +1,19 @@
 use std::{fs, sync::Arc};
 
 use anyhow::Result;
+use futures_lite::future::block_on;
+use sqlx::SqliteConnection;
 
 use crate::core::{
     history::{Capture, EntryId, PAGE, Payload},
     settings::{MIB, SearchMode, Settings},
 };
 
-use super::{HistoryReader, HistoryWriter, object_path};
+use super::{HistoryReader, HistoryWriter, object_path, test_db};
+
+fn scalar(conn: &mut SqliteConnection, sql: &'static str) -> sqlx::Result<i64> {
+    block_on(sqlx::query_scalar(sql).fetch_one(conn))
+}
 
 fn text(id: u64, s: String) -> Arc<Capture> {
     Arc::new(Capture::new(EntryId(id), Payload::Text(s)))
@@ -31,7 +37,7 @@ fn dedup_pagination_and_cleanup_follow_id_order() -> Result<()> {
     assert_eq!(recent.len(), PAGE);
     assert_eq!(recent[0].id, EntryId(135));
     assert_eq!(recent[0].copy_order, 136);
-    let reader = HistoryReader::open(dir.path())?;
+    let mut reader = HistoryReader::open(dir.path())?;
     let page = reader.page(
         recent.last().unwrap().copy_order,
         "测试",
@@ -64,7 +70,7 @@ fn dedup_pagination_and_cleanup_follow_id_order() -> Result<()> {
     db.commit(&[text(139, "z".into())], &settings)?;
     assert!(reader.payload(EntryId(137)).is_err());
     drop(db);
-    let db = HistoryWriter::open(dir.path())?;
+    let mut db = HistoryWriter::open(dir.path())?;
     assert_eq!(db.recent()?.0.bytes, MIB / 2 + 1);
     assert_eq!(db.last_copy_order()?, 139);
     Ok(())
@@ -131,7 +137,7 @@ fn ten_thousand_copies_keep_a_bounded_first_page_and_search_the_tail() -> Result
     assert_eq!(usage.count, 10_000);
     assert_eq!(recent[0].id, EntryId(1));
     assert_eq!(recent[0].copy_order, 10_001);
-    let reader = HistoryReader::open(dir.path())?;
+    let mut reader = HistoryReader::open(dir.path())?;
     let started = std::time::Instant::now();
     let results = reader.page(
         i64::MAX as u64,
@@ -143,6 +149,128 @@ fn ten_thousand_copies_keep_a_bounded_first_page_and_search_the_tail() -> Result
     eprintln!("10,000 short texts, full scan {:?}", started.elapsed());
     assert_eq!(results.rows.len(), 1);
     assert_eq!(results.rows[0].id, EntryId(1));
+    Ok(())
+}
+
+#[test]
+fn startup_migrates_legacy_content_keys_atomically() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let settings = Settings::default();
+    let entries = [
+        text(1, "already indexed".into()),
+        text(2, "旧文本".into()),
+        text(3, "https://example.com/".into()),
+        Arc::new(Capture::new(
+            EntryId(4),
+            Payload::Files(vec!["file:///tmp/legacy.txt".into()]),
+        )),
+        text(5, String::new()),
+    ];
+    let mut db = HistoryWriter::open(root.path())?;
+    db.commit(&entries, &settings)?;
+    test_db::execute(
+        &mut db.conn,
+        "DROP TABLE _sqlx_migrations;
+         PRAGMA user_version=0;
+         CREATE TABLE history_meta (
+             id INTEGER PRIMARY KEY CHECK(id=1), legacy_content_ceiling INTEGER NOT NULL
+         );
+         INSERT INTO history_meta VALUES (1, 5);
+         CREATE INDEX history_kind_bytes ON history(kind, bytes);
+         DELETE FROM content_key WHERE id > 1;
+         CREATE TRIGGER fail_backfill BEFORE INSERT ON content_key
+         WHEN (SELECT count(*) FROM content_key) > 1
+         BEGIN
+             SELECT RAISE(ABORT, 'test backfill failure');
+         END;",
+    )?;
+    drop(db);
+
+    assert!(HistoryWriter::open(root.path()).is_err());
+    let mut conn = test_db::connect(root.path())?;
+    assert_eq!(scalar(&mut conn, "PRAGMA user_version")?, 0);
+    assert_eq!(scalar(&mut conn, "SELECT count(*) FROM content_key")?, 1);
+    assert_eq!(
+        scalar(
+            &mut conn,
+            "SELECT count(*) FROM sqlite_schema WHERE name='_sqlx_migrations'"
+        )?,
+        0
+    );
+    test_db::execute(&mut conn, "DROP TRIGGER fail_backfill")?;
+    drop(conn);
+
+    let mut db = HistoryWriter::open(root.path())?;
+    assert_eq!(scalar(&mut db.conn, "PRAGMA user_version")?, 1);
+    assert_eq!(
+        scalar(
+            &mut db.conn,
+            "SELECT version FROM _sqlx_migrations WHERE success"
+        )?,
+        1
+    );
+    assert_eq!(
+        scalar(
+            &mut db.conn,
+            "SELECT count(*) FROM sqlite_schema WHERE name IN ('history_meta', 'history_kind_bytes')",
+        )?,
+        0
+    );
+    drop(db);
+
+    let mut db = HistoryWriter::open(root.path())?;
+    let mut reader = HistoryReader::open(root.path())?;
+    for entry in &entries[..4] {
+        assert_eq!(reader.duplicate_ids(entry)?, [entry.summary.id]);
+    }
+    assert!(reader.duplicate_ids(&entries[4])?.is_empty());
+    db.commit(&[text(6, "旧文本".into())], &settings)?;
+    let (usage, recent) = db.recent()?;
+    assert_eq!(usage.count, entries.len());
+    assert_eq!(recent[0].id, EntryId(2));
+    assert_eq!(recent[0].copy_order, 6);
+    Ok(())
+}
+
+#[test]
+fn startup_adopts_previously_migrated_history() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let entry = text(1, "already migrated".into());
+    let mut db = HistoryWriter::open(root.path())?;
+    db.commit(&[entry.clone()], &Settings::default())?;
+    test_db::execute(&mut db.conn, "DROP TABLE _sqlx_migrations")?;
+    drop(db);
+
+    let mut db = HistoryWriter::open(root.path())?;
+    assert_eq!(
+        scalar(
+            &mut db.conn,
+            "SELECT version FROM _sqlx_migrations WHERE success"
+        )?,
+        1
+    );
+    let mut reader = HistoryReader::open(root.path())?;
+    assert_eq!(reader.duplicate_ids(&entry)?, [EntryId(1)]);
+    Ok(())
+}
+
+#[test]
+fn startup_rejects_a_newer_history_schema() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let mut conn = test_db::connect(root.path())?;
+    test_db::execute(&mut conn, "PRAGMA user_version=2147483647")?;
+    drop(conn);
+
+    let Err(error) = HistoryWriter::open(root.path()) else {
+        panic!("a newer history schema should prevent opening the writer");
+    };
+    assert!(error.to_string().contains("newer than this Clipo supports"));
+
+    let mut conn = test_db::connect(root.path())?;
+    assert_eq!(
+        scalar(&mut conn, "PRAGMA user_version")?,
+        i64::from(i32::MAX)
+    );
     Ok(())
 }
 
@@ -160,14 +288,19 @@ fn legacy_records_keep_their_ids_when_copy_order_changes() -> Result<()> {
         })
         .collect();
     db.commit(&entries, &settings)?;
-    // Recreate the schema that precedes copy-order tracking.
-    db.conn.execute_batch(
-        "DROP INDEX history_copy_order; ALTER TABLE history DROP COLUMN copy_order;",
+    // Recreate the schema that precedes copy-order tracking and content keys.
+    test_db::execute(
+        &mut db.conn,
+        "DROP TABLE _sqlx_migrations;
+         DROP INDEX history_copy_order;
+         ALTER TABLE history DROP COLUMN copy_order;
+         DROP TABLE content_key;
+         PRAGMA user_version=0;",
     )?;
     drop(db);
 
     let mut db = HistoryWriter::open(root.path())?;
-    let reader = HistoryReader::open(root.path())?;
+    let mut reader = HistoryReader::open(root.path())?;
     assert_eq!(db.last_copy_order()?, 70);
     let page = reader.page(i64::MAX as u64, "", SearchMode::Contains, &[], || false)?;
     let cursor = page.rows.last().unwrap().copy_order;
@@ -189,9 +322,7 @@ fn legacy_records_keep_their_ids_when_copy_order_changes() -> Result<()> {
     assert_eq!(current[0].copy_order, 71);
     assert_eq!(db.last_copy_order()?, 71);
     assert_eq!(
-        db.conn
-            .query_row("SELECT copied_ms FROM history WHERE id=1", [], |row| row
-                .get::<_, u64>(0))?,
+        scalar(&mut db.conn, "SELECT copied_ms FROM history WHERE id=1")?,
         2
     );
 
@@ -229,7 +360,7 @@ fn native_bitmap_round_trip_preserves_color_alpha_and_row_order() {
     let id = EntryId(1);
     db.commit(&[Arc::new(Capture::new(id, payload))], &settings)
         .unwrap();
-    let reader = HistoryReader::open(dir.path()).unwrap();
+    let mut reader = HistoryReader::open(dir.path()).unwrap();
     let Payload::Image { source, .. } = reader.payload(id).unwrap() else {
         panic!("expected a staged PNG");
     };

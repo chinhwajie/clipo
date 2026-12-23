@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO content_key (id, fingerprint) VALUES (?,?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "c73e9ffd33aaa7bf8fc26a87e591c968b72e4ad8fdcbf0ecd6b047cd0ec8220d"
+}

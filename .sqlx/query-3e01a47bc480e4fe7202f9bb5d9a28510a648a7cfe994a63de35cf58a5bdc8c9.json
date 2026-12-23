@@ -1,0 +1,100 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id, kind, label, preview, shortened AS \"shortened!: bool\", bytes,\n                      COALESCE(copy_order, id) AS \"copy_order!: i64\", NULL AS \"body?: String\"\n               FROM history WHERE COALESCE(copy_order, id) < ?\n               ORDER BY COALESCE(copy_order, id) DESC LIMIT ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "history",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "kind",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "history",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "name": "label",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "history",
+            "name": "label"
+          }
+        }
+      },
+      {
+        "name": "preview",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "history",
+            "name": "preview"
+          }
+        }
+      },
+      {
+        "name": "shortened!: bool",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "history",
+            "name": "shortened"
+          }
+        }
+      },
+      {
+        "name": "bytes",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "history",
+            "name": "bytes"
+          }
+        }
+      },
+      {
+        "name": "copy_order!: i64",
+        "ordinal": 6,
+        "type_info": "Null",
+        "origin": "Expression"
+      },
+      {
+        "name": "body?: String",
+        "ordinal": 7,
+        "type_info": "Null",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "3e01a47bc480e4fe7202f9bb5d9a28510a648a7cfe994a63de35cf58a5bdc8c9"
+}

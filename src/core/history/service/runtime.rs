@@ -109,7 +109,11 @@ fn write_loop(root: &Path, shared: &SharedHistory, db: &mut HistoryWriter) {
     }
 }
 
-fn read_loop(reader: HistoryReader, shared: Arc<SharedHistory>, requests: mpsc::Receiver<Query>) {
+fn read_loop(
+    mut reader: HistoryReader,
+    shared: Arc<SharedHistory>,
+    requests: mpsc::Receiver<Query>,
+) {
     while let Ok(Query {
         before,
         text,
@@ -128,7 +132,7 @@ fn read_loop(reader: HistoryReader, shared: Arc<SharedHistory>, requests: mpsc::
 
 // Large screenshot decoding cannot delay a text search or a pasteboard probe.
 fn preview_loop(
-    reader: HistoryReader,
+    mut reader: HistoryReader,
     shared: Arc<SharedHistory>,
     requests: mpsc::Receiver<Preview>,
 ) {
@@ -137,7 +141,7 @@ fn preview_loop(
             continue;
         }
         let preview = shared
-            .payload(&reader, id)
+            .payload(&mut reader, id)
             .and_then(|payload| thumbnail(&payload));
         let _ = result.try_send(preview.map_err(|_| "Preview unavailable"));
     }

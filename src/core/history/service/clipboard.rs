@@ -12,7 +12,7 @@ pub(super) fn capture_loop(
     root: &Path,
     shared: &SharedHistory,
     input: mpsc::Receiver<Command>,
-    replay: HistoryReader,
+    mut replay: HistoryReader,
     name: Option<String>,
     mut version: isize,
     mut last: u64,
@@ -50,7 +50,7 @@ pub(super) fn capture_loop(
                                 last += 1;
                                 prepare_capture(
                                     shared,
-                                    &replay,
+                                    &mut replay,
                                     EntryId(last),
                                     Arc::new(payload),
                                     None,
@@ -92,14 +92,19 @@ pub(super) fn capture_loop(
                 }
                 Some(Command::Copy(id, reply)) if !reply.is_closed() => {
                     let result = shared
-                        .payload(&replay, id)
+                        .payload(&mut replay, id)
                         .map_err(|_| "Item no longer available.")
                         .and_then(|payload| {
                             let count = board.write(&payload)?;
                             version = count;
                             last += 1;
-                            let entry =
-                                prepare_capture(shared, &replay, EntryId(last), payload, Some(id));
+                            let entry = prepare_capture(
+                                shared,
+                                &mut replay,
+                                EntryId(last),
+                                payload,
+                                Some(id),
+                            );
                             let mut state = shared.lock();
                             if entry.summary.byte_count <= state.settings.storage_mib * MIB {
                                 state.enqueue(entry);
@@ -118,7 +123,7 @@ pub(super) fn capture_loop(
 
 fn prepare_capture(
     shared: &SharedHistory,
-    reader: &HistoryReader,
+    reader: &mut HistoryReader,
     id: EntryId,
     payload: Arc<Payload>,
     replayed: Option<EntryId>,
