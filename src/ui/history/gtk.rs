@@ -19,8 +19,10 @@ use crate::ui::{
     window::WindowId,
 };
 
+use super::metadata::{
+    COPY_TIME_LABELS, PREVIEW_FOOTER_SIDE_BY_SIDE, copy_time_values, entry_metadata,
+};
 use super::results::{HistoryResults, PageArrival, preview_image};
-use super::timestamps::copy_time_labels;
 
 struct Panel {
     window: glib::WeakRef<adw::ApplicationWindow>,
@@ -32,9 +34,10 @@ struct Panel {
     status: gtk::Label,
     paned: gtk::Paned,
     list_pane: adw::Clamp,
-    preview: gtk::Box,
-    first_copied: gtk::Label,
-    last_copied: gtk::Label,
+    preview: adw::BreakpointBin,
+    preview_footer: gtk::Box,
+    preview_metadata: gtk::Label,
+    copy_time_values: [gtk::Label; 2],
     text: gtk::Label,
     picture: gtk::Picture,
     results: RefCell<HistoryResults>,
@@ -117,28 +120,66 @@ pub(in crate::ui) fn show(cx: &mut App) {
         .child(&preview_content)
         .vexpand(true)
         .build();
-    let preview = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    preview.set_visible(settings.show_history_preview);
-    preview.append(&preview_scroll);
-    let times = gtk::Box::new(gtk::Orientation::Vertical, 2);
-    times.set_margin_top(5);
-    times.set_margin_bottom(8);
-    times.set_margin_start(10);
-    times.set_margin_end(10);
-    let copy_time = || {
+    let preview_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    preview_box.append(&preview_scroll);
+    let preview_footer = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    preview_footer.set_visible(false);
+    preview_footer.set_margin_top(5);
+    preview_footer.set_margin_bottom(8);
+    preview_footer.set_margin_start(10);
+    preview_footer.set_margin_end(10);
+    let preview_metadata = gtk::Label::builder()
+        .xalign(1.)
+        .valign(gtk::Align::Start)
+        .ellipsize(gtk::pango::EllipsizeMode::End)
+        .hexpand(true)
+        .build();
+    preview_metadata.add_css_class("caption");
+    preview_metadata.add_css_class("dim-label");
+    let times = gtk::Grid::builder()
+        .column_spacing(8)
+        .row_spacing(2)
+        .build();
+    let time_values = std::array::from_fn(|index| {
         let label = gtk::Label::builder()
+            .label(COPY_TIME_LABELS[index])
+            .xalign(0.)
+            .valign(gtk::Align::Start)
+            .build();
+        let value = gtk::Label::builder()
             .xalign(0.)
             .wrap(true)
-            .visible(false)
+            .hexpand(true)
             .build();
-        label.add_css_class("caption");
-        label.add_css_class("dim-label");
-        times.append(&label);
-        label
-    };
-    let first_copied = copy_time();
-    let last_copied = copy_time();
-    preview.append(&times);
+        for (column, field) in [&label, &value].into_iter().enumerate() {
+            field.add_css_class("caption");
+            field.add_css_class("dim-label");
+            times.attach(field, column as i32, index as i32, 1, 1);
+        }
+        value
+    });
+    preview_footer.append(&times);
+    preview_footer.append(&preview_metadata);
+    preview_box.append(&preview_footer);
+    let preview = adw::BreakpointBin::builder()
+        .width_request(128)
+        .height_request(1)
+        .visible(settings.show_history_preview)
+        .child(&preview_box)
+        .build();
+    let narrow = adw::Breakpoint::new(adw::BreakpointCondition::new_length(
+        adw::BreakpointConditionLengthType::MaxWidth,
+        f64::from(PREVIEW_FOOTER_SIDE_BY_SIDE - 1),
+        adw::LengthUnit::Px,
+    ));
+    narrow.add_setter(
+        &preview_footer,
+        "orientation",
+        Some(&gtk::Orientation::Vertical.to_value()),
+    );
+    narrow.add_setter(&preview_footer, "spacing", Some(&2_i32.to_value()));
+    narrow.add_setter(&preview_metadata, "xalign", Some(&0_f32.to_value()));
+    preview.add_breakpoint(narrow);
     let width = super::geometry::popup_width(geometry, false).as_f32() as i32;
     let list_pane = adw::Clamp::builder()
         .maximum_size(i32::MAX)
@@ -166,8 +207,9 @@ pub(in crate::ui) fn show(cx: &mut App) {
         paned,
         list_pane,
         preview,
-        first_copied,
-        last_copied,
+        preview_footer,
+        preview_metadata,
+        copy_time_values: time_values,
         text,
         picture,
         results: RefCell::default(),
@@ -699,12 +741,12 @@ impl Panel {
         let entry = self.entry(row).map(|(_, entry)| entry);
         // Recopied items can keep their ID and image while their latest time changes.
         if let Some(entry) = &entry {
-            let [first, last] = copy_time_labels(entry);
-            self.first_copied.set_label(&first);
-            self.last_copied.set_label(&last);
+            self.preview_metadata.set_label(&entry_metadata(entry));
+            for (label, value) in self.copy_time_values.iter().zip(copy_time_values(entry)) {
+                label.set_label(&value);
+            }
         }
-        self.first_copied.set_visible(entry.is_some());
-        self.last_copied.set_visible(entry.is_some());
+        self.preview_footer.set_visible(entry.is_some());
         let id = entry.as_ref().map(|entry| entry.id);
         if self.current_preview.replace(id) == id {
             return;

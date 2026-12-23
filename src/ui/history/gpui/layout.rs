@@ -11,7 +11,9 @@ use crate::ui::components::button;
 use crate::ui::theme::Palette;
 
 use crate::ui::history::geometry::{self, DIVIDER_WIDTH, panes, split_for_width};
-use crate::ui::history::timestamps::copy_time_labels;
+use crate::ui::history::metadata::{
+    COPY_TIME_LABELS, PREVIEW_FOOTER_SIDE_BY_SIDE, copy_time_values, entry_metadata, size_label,
+};
 
 const HISTORY_HEADER_CONTROL_SIZE: f32 = 28.;
 pub(super) const HISTORY_ROW_HEIGHT: f32 = 25.;
@@ -136,7 +138,7 @@ impl HistoryPanel {
                     let index = index - preceding_headers;
                     let entry = view.results.rows().get(index)?;
                     let id = entry.id;
-                    let (_, icon) = kind_display(entry.kind);
+                    let icon = kind_icon(entry.kind);
                     let selected = view.results.selected_index() == Some(index);
                     let thumbnail = if selected { view.image.clone() } else { None };
                     let entity = entity.downgrade();
@@ -418,9 +420,8 @@ impl HistoryPanel {
 
     fn preview(&self, width: Pixels, colors: Palette) -> Div {
         let selected = self.results.selected();
-        let (content, metadata) = if let Some(entry) = selected {
-            let (label, _) = kind_display(entry.kind);
-            let content = div()
+        let content = if let Some(entry) = selected {
+            div()
                 .id("preview-content")
                 .flex_1()
                 .min_h_0()
@@ -442,23 +443,17 @@ impl HistoryPanel {
                             preview.child(div().text_color(colors.muted).child("Preview shortened"))
                         },
                     )
-                });
-            (
-                content.into_any_element(),
-                Some(format!("{} · {}", label, size_label(entry.byte_count))),
-            )
+                })
+                .into_any_element()
         } else {
-            (
-                div()
-                    .flex_1()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .text_color(colors.muted)
-                    .child("Select an item")
-                    .into_any_element(),
-                None,
-            )
+            div()
+                .flex_1()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_color(colors.muted)
+                .child("Select an item")
+                .into_any_element()
         };
 
         div()
@@ -471,35 +466,36 @@ impl HistoryPanel {
             .p_2()
             .bg(colors.surface)
             .child(content)
-            .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .justify_between()
-                    .gap_1()
-                    .pt_1()
-                    .border_t_1()
-                    .border_color(colors.border)
-                    .text_size(px(11.))
-                    .text_color(colors.muted)
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .when_some(metadata, |label, metadata| label.child(metadata)),
-                    )
-                    .child(div().flex_none().child("Preview")),
-            )
             .when_some(selected, |pane, entry| {
+                let side_by_side = width >= px(PREVIEW_FOOTER_SIDE_BY_SIDE as f32);
+                let times = div().min_w_0().children(
+                    COPY_TIME_LABELS
+                        .into_iter()
+                        .zip(copy_time_values(entry))
+                        .map(|(label, time)| {
+                            div()
+                                .flex()
+                                .gap(px(8.))
+                                .child(div().w(px(64.)).flex_none().child(label))
+                                .child(div().min_w_0().child(time))
+                        }),
+                );
                 pane.child(
                     div()
+                        .flex()
                         .flex_none()
+                        .when(side_by_side, |row| {
+                            row.items_start().justify_between().gap(px(8.))
+                        })
+                        .when(!side_by_side, |row| row.flex_col().gap(px(2.)))
+                        .pt_1()
+                        .border_t_1()
+                        .border_color(colors.border)
                         .text_size(px(11.))
                         .line_height(px(15.))
                         .text_color(colors.muted)
-                        .children(copy_time_labels(entry).map(|label| div().child(label))),
+                        .child(times.when(side_by_side, |times| times.flex_none()))
+                        .child(div().min_w_0().truncate().child(entry_metadata(entry))),
                 )
             })
     }
@@ -603,19 +599,11 @@ fn preview_icon(visible: bool, color: gpui::Rgba) -> impl IntoElement {
     .size(px(18.))
 }
 
-fn kind_display(kind: EntryKind) -> (&'static str, &'static str) {
+fn kind_icon(kind: EntryKind) -> &'static str {
     match kind {
-        EntryKind::Text => ("Text", "Aa"),
-        EntryKind::Link => ("Link", "↗"),
-        EntryKind::Image => ("Image", "▧"),
-        EntryKind::Files => ("Files", "▤"),
-    }
-}
-
-fn size_label(bytes: usize) -> String {
-    match bytes {
-        0..1024 => format!("{bytes} B"),
-        1024..1048576 => format!("{:.1} KiB", bytes as f64 / 1024.),
-        _ => format!("{:.2} MiB", bytes as f64 / 1048576.),
+        EntryKind::Text => "Aa",
+        EntryKind::Link => "↗",
+        EntryKind::Image => "▧",
+        EntryKind::Files => "▤",
     }
 }
