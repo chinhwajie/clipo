@@ -14,6 +14,8 @@ pub(super) struct StoredEntry {
     shortened: bool,
     bytes: i64,
     pub copy_order: i64,
+    first_copied_ms: Option<i64>,
+    copied_ms: i64,
     pub body: Option<String>,
 }
 
@@ -33,6 +35,8 @@ impl StoredEntry {
             preview_truncated: self.shortened,
             byte_count: self.bytes.try_into()?,
             copy_order: self.copy_order.try_into()?,
+            first_copied_ms: self.first_copied_ms.map(u64::try_from).transpose()?,
+            copied_ms: self.copied_ms.try_into()?,
         })
     }
 }
@@ -83,16 +87,36 @@ pub(super) async fn payload(conn: &mut SqliteConnection, id: EntryId) -> Result<
     .await?)
 }
 
-pub(super) async fn duplicate_ids(
+pub(in crate::core::history) struct CopyMatch {
+    pub id: EntryId,
+    pub first_copied_ms: Option<u64>,
+}
+
+pub(super) async fn first_copied_ms(
+    conn: &mut SqliteConnection,
+    id: EntryId,
+) -> Result<Option<u64>> {
+    let id = i64::try_from(id.0)?;
+    Ok(
+        sqlx::query_scalar!("SELECT first_copied_ms FROM history WHERE id=?", id)
+            .fetch_optional(conn)
+            .await?
+            .flatten()
+            .map(u64::try_from)
+            .transpose()?,
+    )
+}
+
+pub(super) async fn duplicate_matches(
     conn: &mut SqliteConnection,
     kind: &str,
     bytes: usize,
     body: &str,
     fingerprint: i64,
-) -> Result<Vec<EntryId>> {
+) -> Result<Vec<CopyMatch>> {
     let bytes = i64::try_from(bytes)?;
-    sqlx::query_scalar!(
-        "SELECT h.id FROM content_key k INDEXED BY content_key_fingerprint
+    sqlx::query!(
+        "SELECT h.id, h.first_copied_ms FROM content_key k INDEXED BY content_key_fingerprint
          CROSS JOIN history h ON h.id=k.id CROSS JOIN payload p ON p.id=k.id
          WHERE k.fingerprint=? AND h.kind=? AND h.bytes=? AND p.body=?",
         fingerprint,
@@ -103,7 +127,12 @@ pub(super) async fn duplicate_ids(
     .fetch_all(conn)
     .await?
     .into_iter()
-    .map(|id| Ok(EntryId(id.try_into()?)))
+    .map(|row| {
+        Ok(CopyMatch {
+            id: EntryId(row.id.try_into()?),
+            first_copied_ms: row.first_copied_ms.map(u64::try_from).transpose()?,
+        })
+    })
     .collect()
 }
 
@@ -112,6 +141,7 @@ pub(super) async fn recent(conn: &mut SqliteConnection) -> Result<Vec<EntrySumma
     sqlx::query_as!(
         StoredEntry,
         r#"SELECT id, kind, label, preview, shortened AS "shortened!: bool", bytes,
+                  first_copied_ms, copied_ms,
                   COALESCE(copy_order, id) AS "copy_order!: i64", NULL AS "body?: String"
            FROM history ORDER BY COALESCE(copy_order, id) DESC LIMIT ?"#,
         limit
@@ -133,6 +163,7 @@ pub(super) fn page(
         sqlx::query_as!(
             StoredEntry,
             r#"SELECT id, kind, label, preview, shortened AS "shortened!: bool", bytes,
+                  first_copied_ms, copied_ms,
                       COALESCE(copy_order, id) AS "copy_order!: i64", body AS "body?"
                FROM history JOIN payload USING(id)
                WHERE COALESCE(copy_order, id) < ?
@@ -145,6 +176,7 @@ pub(super) fn page(
         sqlx::query_as!(
             StoredEntry,
             r#"SELECT id, kind, label, preview, shortened AS "shortened!: bool", bytes,
+                  first_copied_ms, copied_ms,
                       COALESCE(copy_order, id) AS "copy_order!: i64", NULL AS "body?: String"
                FROM history WHERE COALESCE(copy_order, id) < ?
                ORDER BY COALESCE(copy_order, id) DESC LIMIT ?"#,
@@ -172,7 +204,7 @@ pub(super) async fn update_recency(
 ) -> Result<bool> {
     let id = i64::try_from(id.0)?;
     let order = i64::try_from(entry.summary.copy_order)?;
-    let copied_ms = i64::try_from(entry.copied_ms)?;
+    let copied_ms = i64::try_from(entry.summary.copied_ms)?;
     Ok(sqlx::query!(
         "UPDATE history SET copied_ms=?, copy_order=? WHERE id=? AND COALESCE(copy_order,id) < ?",
         copied_ms,
@@ -186,9 +218,24 @@ pub(super) async fn update_recency(
         > 0)
 }
 
-pub(super) async fn delete_entry(conn: &mut SqliteConnection, id: EntryId) -> Result<()> {
-    let id = i64::try_from(id.0)?;
-    sqlx::query!("DELETE FROM history WHERE id=?", id)
+pub(super) async fn merge_duplicate(
+    conn: &mut SqliteConnection,
+    target: EntryId,
+    duplicate: EntryId,
+) -> Result<()> {
+    let target = i64::try_from(target.0)?;
+    let duplicate = i64::try_from(duplicate.0)?;
+    sqlx::query!(
+        "UPDATE history SET first_copied_ms = MIN(first_copied_ms,
+             (SELECT first_copied_ms FROM history WHERE id=?))
+         WHERE id=? AND EXISTS(SELECT 1 FROM history WHERE id=?)",
+        duplicate,
+        target,
+        duplicate
+    )
+    .execute(&mut *conn)
+    .await?;
+    sqlx::query!("DELETE FROM history WHERE id=?", duplicate)
         .execute(conn)
         .await?;
     Ok(())
@@ -203,15 +250,17 @@ pub(super) async fn insert_entry(
 ) -> Result<()> {
     let row = &entry.summary;
     let id = i64::try_from(row.id.0)?;
-    let copied_ms = i64::try_from(entry.copied_ms)?;
+    let copied_ms = i64::try_from(row.copied_ms)?;
+    let first_copied_ms = row.first_copied_ms.map(i64::try_from).transpose()?;
     let label = row.row_preview.as_ref();
     let preview = row.preview.as_ref();
     let shortened = row.preview_truncated;
     let bytes = i64::try_from(row.byte_count)?;
     let copy_order = i64::try_from(row.copy_order)?;
     sqlx::query!(
-        "INSERT INTO history (id,copied_ms,kind,label,preview,shortened,bytes,copy_order) VALUES (?,?,?,?,?,?,?,?)",
-        id, copied_ms, kind, label, preview, shortened, bytes, copy_order
+        "INSERT INTO history (id,copied_ms,first_copied_ms,kind,label,preview,shortened,bytes,copy_order)
+         VALUES (?,?,?,?,?,?,?,?,?)",
+        id, copied_ms, first_copied_ms, kind, label, preview, shortened, bytes, copy_order
     )
     .execute(&mut *conn)
     .await?;

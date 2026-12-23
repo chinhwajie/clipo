@@ -37,6 +37,7 @@ fn dedup_pagination_and_cleanup_follow_id_order() -> Result<()> {
     assert_eq!(recent.len(), PAGE);
     assert_eq!(recent[0].id, EntryId(135));
     assert_eq!(recent[0].copy_order, 136);
+    assert_eq!(recent[0].first_copied_ms, rows[134].summary.first_copied_ms);
     let mut reader = HistoryReader::open(dir.path())?;
     let page = reader.page(
         recent.last().unwrap().copy_order,
@@ -171,6 +172,7 @@ fn startup_migrates_legacy_content_keys_atomically() -> Result<()> {
     test_db::execute(
         &mut db.conn,
         "DROP TABLE _sqlx_migrations;
+         ALTER TABLE history DROP COLUMN first_copied_ms;
          PRAGMA user_version=0;
          CREATE TABLE history_meta (
              id INTEGER PRIMARY KEY CHECK(id=1), legacy_content_ceiling INTEGER NOT NULL
@@ -205,9 +207,9 @@ fn startup_migrates_legacy_content_keys_atomically() -> Result<()> {
     assert_eq!(
         scalar(
             &mut db.conn,
-            "SELECT version FROM _sqlx_migrations WHERE success"
+            "SELECT max(version) FROM _sqlx_migrations WHERE success"
         )?,
-        1
+        2
     );
     assert_eq!(
         scalar(
@@ -221,14 +223,24 @@ fn startup_migrates_legacy_content_keys_atomically() -> Result<()> {
     let mut db = HistoryWriter::open(root.path())?;
     let mut reader = HistoryReader::open(root.path())?;
     for entry in &entries[..4] {
-        assert_eq!(reader.duplicate_ids(entry)?, [entry.summary.id]);
+        assert_eq!(
+            reader
+                .duplicate_matches(entry)?
+                .iter()
+                .map(|item| item.id)
+                .collect::<Vec<_>>(),
+            [entry.summary.id]
+        );
     }
-    assert!(reader.duplicate_ids(&entries[4])?.is_empty());
-    db.commit(&[text(6, "旧文本".into())], &settings)?;
+    assert!(reader.duplicate_matches(&entries[4])?.is_empty());
+    let copy = text(6, "旧文本".into());
+    db.commit(std::slice::from_ref(&copy), &settings)?;
     let (usage, recent) = db.recent()?;
     assert_eq!(usage.count, entries.len());
     assert_eq!(recent[0].id, EntryId(2));
     assert_eq!(recent[0].copy_order, 6);
+    assert_eq!(recent[0].first_copied_ms, None);
+    assert_eq!(recent[0].copied_ms, copy.summary.copied_ms);
     Ok(())
 }
 
@@ -238,19 +250,22 @@ fn startup_adopts_previously_migrated_history() -> Result<()> {
     let entry = text(1, "already migrated".into());
     let mut db = HistoryWriter::open(root.path())?;
     db.commit(&[entry.clone()], &Settings::default())?;
-    test_db::execute(&mut db.conn, "DROP TABLE _sqlx_migrations")?;
+    test_db::execute(
+        &mut db.conn,
+        "DROP TABLE _sqlx_migrations; ALTER TABLE history DROP COLUMN first_copied_ms;",
+    )?;
     drop(db);
 
     let mut db = HistoryWriter::open(root.path())?;
     assert_eq!(
         scalar(
             &mut db.conn,
-            "SELECT version FROM _sqlx_migrations WHERE success"
+            "SELECT max(version) FROM _sqlx_migrations WHERE success"
         )?,
-        1
+        2
     );
     let mut reader = HistoryReader::open(root.path())?;
-    assert_eq!(reader.duplicate_ids(&entry)?, [EntryId(1)]);
+    assert_eq!(reader.duplicate_matches(&entry)?[0].id, EntryId(1));
     Ok(())
 }
 
@@ -294,6 +309,7 @@ fn legacy_records_keep_their_ids_when_copy_order_changes() -> Result<()> {
         "DROP TABLE _sqlx_migrations;
          DROP INDEX history_copy_order;
          ALTER TABLE history DROP COLUMN copy_order;
+         ALTER TABLE history DROP COLUMN first_copied_ms;
          DROP TABLE content_key;
          PRAGMA user_version=0;",
     )?;
@@ -308,7 +324,7 @@ fn legacy_records_keep_their_ids_when_copy_order_changes() -> Result<()> {
 
     let mut recent = Capture::new(EntryId(1), Payload::Text("item 1".to_owned()));
     recent.summary.copy_order = 71;
-    recent.copied_ms = 2;
+    recent.summary.copied_ms = 2;
     let pending = [Arc::new(recent)];
     let older = reader.page(cursor, "", SearchMode::Contains, &pending, || false)?;
     assert_eq!(

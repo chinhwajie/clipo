@@ -11,6 +11,7 @@ use crate::ui::components::button;
 use crate::ui::theme::Palette;
 
 use crate::ui::history::geometry::{self, DIVIDER_WIDTH, panes, split_for_width};
+use crate::ui::history::timestamps::copy_time_labels;
 
 const HISTORY_HEADER_CONTROL_SIZE: f32 = 28.;
 pub(super) const HISTORY_ROW_HEIGHT: f32 = 25.;
@@ -416,7 +417,8 @@ impl HistoryPanel {
     }
 
     fn preview(&self, width: Pixels, colors: Palette) -> Div {
-        let (content, metadata) = if let Some(entry) = self.results.selected() {
+        let selected = self.results.selected();
+        let (content, metadata) = if let Some(entry) = selected {
             let (label, _) = kind_display(entry.kind);
             let content = div()
                 .id("preview-content")
@@ -490,6 +492,16 @@ impl HistoryPanel {
                     )
                     .child(div().flex_none().child("Preview")),
             )
+            .when_some(selected, |pane, entry| {
+                pane.child(
+                    div()
+                        .flex_none()
+                        .text_size(px(11.))
+                        .line_height(px(15.))
+                        .text_color(colors.muted)
+                        .children(copy_time_labels(entry).map(|label| div().child(label))),
+                )
+            })
     }
 }
 

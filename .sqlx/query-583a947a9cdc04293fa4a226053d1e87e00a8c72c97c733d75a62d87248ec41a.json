@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO history (id,copied_ms,first_copied_ms,kind,label,preview,shortened,bytes,copy_order)\n         VALUES (?,?,?,?,?,?,?,?,?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 9
+    },
+    "nullable": []
+  },
+  "hash": "583a947a9cdc04293fa4a226053d1e87e00a8c72c97c733d75a62d87248ec41a"
+}

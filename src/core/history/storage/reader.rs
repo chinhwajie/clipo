@@ -45,12 +45,16 @@ impl HistoryReader {
         })
     }
 
-    pub fn duplicate_ids(&mut self, capture: &Capture) -> Result<Vec<EntryId>> {
+    pub fn first_copied_ms(&mut self, id: EntryId) -> Result<Option<u64>> {
+        block_on(queries::first_copied_ms(&mut self.conn, id))
+    }
+
+    pub fn duplicate_matches(&mut self, capture: &Capture) -> Result<Vec<queries::CopyMatch>> {
         let (kind, body) = payload_fields(&capture.payload, capture.summary.kind)?;
         if body.is_empty() {
             return Ok(Vec::new());
         }
-        block_on(queries::duplicate_ids(
+        block_on(queries::duplicate_matches(
             &mut self.conn,
             kind,
             capture.summary.byte_count,

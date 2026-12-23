@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id, kind, label, preview, shortened AS \"shortened!: bool\", bytes,\n                  COALESCE(copy_order, id) AS \"copy_order!: i64\", NULL AS \"body?: String\"\n           FROM history ORDER BY COALESCE(copy_order, id) DESC LIMIT ?",
+  "query": "SELECT id, kind, label, preview, shortened AS \"shortened!: bool\", bytes,\n                  first_copied_ms, copied_ms,\n                  COALESCE(copy_order, id) AS \"copy_order!: i64\", NULL AS \"body?: String\"\n           FROM history ORDER BY COALESCE(copy_order, id) DESC LIMIT ?",
   "describe": {
     "columns": [
       {
@@ -70,14 +70,36 @@
         }
       },
       {
-        "name": "copy_order!: i64",
+        "name": "first_copied_ms",
         "ordinal": 6,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "history",
+            "name": "first_copied_ms"
+          }
+        }
+      },
+      {
+        "name": "copied_ms",
+        "ordinal": 7,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "history",
+            "name": "copied_ms"
+          }
+        }
+      },
+      {
+        "name": "copy_order!: i64",
+        "ordinal": 8,
         "type_info": "Null",
         "origin": "Expression"
       },
       {
         "name": "body?: String",
-        "ordinal": 7,
+        "ordinal": 9,
         "type_info": "Null",
         "origin": "Expression"
       }
@@ -93,8 +115,10 @@
       false,
       false,
       true,
+      false,
+      true,
       true
     ]
   },
-  "hash": "112e6d495ba3379cc522b1a905dee3255733477cfa3e030246c6174c1e6cc4db"
+  "hash": "e812939ffa202477cd52c3b8cdc6dd5a87a10f4d6dd6f41b4d096d0edaecfaae"
 }

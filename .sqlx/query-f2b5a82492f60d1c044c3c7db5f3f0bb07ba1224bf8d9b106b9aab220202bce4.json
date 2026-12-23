@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE history SET first_copied_ms = MIN(first_copied_ms,\n             (SELECT first_copied_ms FROM history WHERE id=?))\n         WHERE id=? AND EXISTS(SELECT 1 FROM history WHERE id=?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "f2b5a82492f60d1c044c3c7db5f3f0bb07ba1224bf8d9b106b9aab220202bce4"
+}

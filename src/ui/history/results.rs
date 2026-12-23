@@ -48,10 +48,12 @@ impl HistoryResults {
         self.is_current("")
             && page.rows.len() == end
             && page.more == (self.page_starts.len() > 1 || self.more)
-            && self.rows[..end]
-                .iter()
-                .zip(&page.rows)
-                .all(|(a, b)| a.id == b.id && a.copy_order == b.copy_order)
+            && self.rows[..end].iter().zip(&page.rows).all(|(a, b)| {
+                a.id == b.id
+                    && a.copy_order == b.copy_order
+                    && a.first_copied_ms == b.first_copied_ms
+                    && a.copied_ms == b.copied_ms
+            })
     }
 
     pub fn more(&self) -> bool {

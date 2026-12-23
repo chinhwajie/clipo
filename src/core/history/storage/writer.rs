@@ -137,7 +137,7 @@ impl HistoryWriter {
                 // The lookup already compared these other IDs by exact content.
                 // The selected record's payload stays where it is.
                 for duplicate in &entry.superseded {
-                    queries::delete_entry(&mut tx, *duplicate).await?;
+                    queries::merge_duplicate(&mut tx, row.id, *duplicate).await?;
                 }
                 continue;
             }
@@ -151,12 +151,20 @@ impl HistoryWriter {
             if let Some(fingerprint) = fingerprint {
                 // Recheck in case the preferred row disappeared or another batch saved it first.
                 let duplicates =
-                    queries::duplicate_ids(&mut tx, kind, row.byte_count, &body, fingerprint)
+                    queries::duplicate_matches(&mut tx, kind, row.byte_count, &body, fingerprint)
                         .await?;
-                if let Some(id) = duplicates.iter().min_by_key(|id| id.0).copied() {
+                if let Some(id) = duplicates
+                    .iter()
+                    .map(|record| record.id)
+                    .min_by_key(|id| id.0)
+                {
                     queries::update_recency(&mut tx, id, entry).await?;
-                    for duplicate in duplicates.into_iter().filter(|duplicate| *duplicate != id) {
-                        queries::delete_entry(&mut tx, duplicate).await?;
+                    for duplicate in duplicates
+                        .into_iter()
+                        .map(|record| record.id)
+                        .filter(|duplicate| *duplicate != id)
+                    {
+                        queries::merge_duplicate(&mut tx, id, duplicate).await?;
                     }
                     continue;
                 }

@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id, kind, label, preview, shortened AS \"shortened!: bool\", bytes,\n                      COALESCE(copy_order, id) AS \"copy_order!: i64\", NULL AS \"body?: String\"\n               FROM history WHERE COALESCE(copy_order, id) < ?\n               ORDER BY COALESCE(copy_order, id) DESC LIMIT ?",
+  "query": "SELECT id, kind, label, preview, shortened AS \"shortened!: bool\", bytes,\n                  first_copied_ms, copied_ms,\n                      COALESCE(copy_order, id) AS \"copy_order!: i64\", body AS \"body?\"\n               FROM history JOIN payload USING(id)\n               WHERE COALESCE(copy_order, id) < ?\n               ORDER BY COALESCE(copy_order, id) DESC LIMIT ?",
   "describe": {
     "columns": [
       {
@@ -70,16 +70,43 @@
         }
       },
       {
-        "name": "copy_order!: i64",
+        "name": "first_copied_ms",
         "ordinal": 6,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "history",
+            "name": "first_copied_ms"
+          }
+        }
+      },
+      {
+        "name": "copied_ms",
+        "ordinal": 7,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "history",
+            "name": "copied_ms"
+          }
+        }
+      },
+      {
+        "name": "copy_order!: i64",
+        "ordinal": 8,
         "type_info": "Null",
         "origin": "Expression"
       },
       {
-        "name": "body?: String",
-        "ordinal": 7,
-        "type_info": "Null",
-        "origin": "Expression"
+        "name": "body?",
+        "ordinal": 9,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "payload",
+            "name": "body"
+          }
+        }
       }
     ],
     "parameters": {
@@ -93,8 +120,10 @@
       false,
       false,
       true,
-      true
+      false,
+      true,
+      false
     ]
   },
-  "hash": "3e01a47bc480e4fe7202f9bb5d9a28510a648a7cfe994a63de35cf58a5bdc8c9"
+  "hash": "ae6696c631850fe49beac8c6d41d38c5e3298f9a2a03283c80f8f2013a420832"
 }

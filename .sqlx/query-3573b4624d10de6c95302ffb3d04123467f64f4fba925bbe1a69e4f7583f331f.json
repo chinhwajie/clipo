@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT first_copied_ms FROM history WHERE id=?",
+  "describe": {
+    "columns": [
+      {
+        "name": "first_copied_ms",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "history",
+            "name": "first_copied_ms"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "3573b4624d10de6c95302ffb3d04123467f64f4fba925bbe1a69e4f7583f331f"
+}

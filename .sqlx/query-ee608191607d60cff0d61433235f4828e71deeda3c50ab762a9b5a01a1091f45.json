@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT h.id, h.first_copied_ms FROM content_key k INDEXED BY content_key_fingerprint\n         CROSS JOIN history h ON h.id=k.id CROSS JOIN payload p ON p.id=k.id\n         WHERE k.fingerprint=? AND h.kind=? AND h.bytes=? AND p.body=?",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "history",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "first_copied_ms",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "history",
+            "name": "first_copied_ms"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": [
+      false,
+      true
+    ]
+  },
+  "hash": "ee608191607d60cff0d61433235f4828e71deeda3c50ab762a9b5a01a1091f45"
+}

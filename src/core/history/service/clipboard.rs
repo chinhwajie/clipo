@@ -129,16 +129,15 @@ fn prepare_capture(
     replayed: Option<EntryId>,
 ) -> Arc<Capture> {
     let mut capture = Capture::new(id, payload);
-    if matches!(capture.payload.as_ref(), Payload::Image { .. }) {
-        if let Some(id) = replayed {
-            capture.summary.id = id;
-        }
+    if matches!(capture.payload.as_ref(), Payload::Image { .. }) && replayed.is_none() {
         return Arc::new(capture);
     }
     // Keep disk reads off the state lock. A pending copy may commit during
     // this check, so compare both the captured queue and persisted entries.
     let pending: Vec<_> = shared.lock().pending().cloned().collect();
-    let mut matches = reader.duplicate_ids(&capture).unwrap_or_default();
+    let saved = reader.duplicate_matches(&capture).unwrap_or_default();
+    let mut matches: Vec<_> = saved.iter().map(|entry| entry.id).collect();
+    let mut first_times: Vec<_> = saved.iter().map(|entry| entry.first_copied_ms).collect();
     let mut target = replayed;
     for earlier in pending.into_iter().rev() {
         let equal = match (capture.payload.as_ref(), earlier.payload.as_ref()) {
@@ -146,11 +145,24 @@ fn prepare_capture(
             (Payload::Files(a), Payload::Files(b)) => a == b,
             _ => false,
         };
-        if equal {
+        if equal || replayed == Some(earlier.summary.id) {
             target.get_or_insert(earlier.summary.id);
             matches.push(earlier.summary.id);
             matches.extend(&earlier.superseded);
+            first_times.push(earlier.summary.first_copied_ms);
         }
+    }
+    if let Some(id) = replayed
+        && !matches.contains(&id)
+    {
+        first_times.push(reader.first_copied_ms(id).unwrap_or_default());
+    }
+    // A legacy match may predate all known copies, so its first time stays unknown.
+    if let Some(first) = first_times
+        .into_iter()
+        .reduce(|a, b| a.zip(b).map(|(a, b)| a.min(b)))
+    {
+        capture.summary.first_copied_ms = first;
     }
     if let Some(id) = target.or_else(|| matches.iter().min_by_key(|id| id.0).copied()) {
         capture.summary.id = id;

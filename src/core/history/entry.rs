@@ -30,6 +30,8 @@ pub(crate) enum EntryKind {
 pub(crate) struct EntrySummary {
     pub id: EntryId,
     pub copy_order: u64,
+    pub first_copied_ms: Option<u64>,
+    pub copied_ms: u64,
     pub kind: EntryKind,
     pub row_preview: Arc<str>,
     pub preview: Arc<str>,
@@ -67,6 +69,8 @@ impl EntrySummary {
         Self {
             id,
             copy_order: id.0,
+            first_copied_ms: None,
+            copied_ms: 0,
             kind,
             row_preview: row.into(),
             preview: preview.into(),
@@ -172,20 +176,22 @@ pub(crate) struct Capture {
     pub summary: EntrySummary,
     pub payload: Arc<Payload>,
     pub superseded: Vec<EntryId>,
-    pub copied_ms: u64,
 }
 
 impl Capture {
     pub fn new(id: EntryId, payload: impl Into<Arc<Payload>>) -> Self {
         let payload = payload.into();
+        let copied_ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis() as u64;
+        let mut summary = payload.summary(id);
+        summary.first_copied_ms = Some(copied_ms);
+        summary.copied_ms = copied_ms;
         Self {
-            summary: payload.summary(id),
+            summary,
             payload,
             superseded: Vec::new(),
-            copied_ms: SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_millis() as u64,
         }
     }
 }

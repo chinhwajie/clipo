@@ -71,6 +71,7 @@ fn immediate_open_beats_poll_and_stalled_sqlite_commit() {
         let mut db = test_db::connect(root.path()).unwrap();
         test_db::execute(&mut db, "BEGIN IMMEDIATE").unwrap();
         let timer = Instant::now();
+        let mut first_times = Vec::new();
         for (index, size) in [100 * 1024, MIB].into_iter().enumerate() {
             let prefix = format!("Version {index} 中文");
             let value = format!("{prefix}{}END", "a".repeat(size - prefix.len() - 3));
@@ -81,6 +82,9 @@ fn immediate_open_beats_poll_and_stalled_sqlite_commit() {
             assert!(state.page.rows[0].row_preview.starts_with(&prefix));
             assert_eq!(state.page.rows[0].byte_count, size);
             assert_eq!(state.saved.count, 0);
+            let first = state.page.rows[0].first_copied_ms;
+            assert_eq!(first, Some(state.page.rows[0].copied_ms));
+            first_times.push(first);
             eprintln!("{size} bytes, latest row ready in {:?}", invoked.elapsed());
             assert!(invoked.elapsed() < Duration::from_millis(250));
             service
@@ -104,6 +108,10 @@ fn immediate_open_beats_poll_and_stalled_sqlite_commit() {
         });
         assert_eq!(saved.page.rows.len(), 2);
         assert!(saved.page.rows[0].row_preview.starts_with("Version 1"));
+        for (row, first) in saved.page.rows.iter().zip(first_times.into_iter().rev()) {
+            assert_eq!(row.first_copied_ms, first);
+            assert!(row.copied_ms >= first.unwrap());
+        }
         stop(service);
         let service = start(root.path(), &board.name().to_string());
         let page = service
@@ -432,6 +440,10 @@ fn repeated_and_replayed_copies_move_to_the_top_without_duplicates() {
         assert_eq!(labels(&pending), ["A", "B"]);
         assert_eq!(pending.page.rows[0].id, a);
         assert!(pending.page.rows[0].copy_order > old_a_order);
+        assert_eq!(
+            pending.page.rows[0].first_copied_ms,
+            original.page.rows[1].first_copied_ms
+        );
         let searched = service
             .page(i64::MAX as u64, "A".into(), SearchMode::Contains)
             .recv_blocking()

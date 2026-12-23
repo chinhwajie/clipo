@@ -20,6 +20,7 @@ use crate::ui::{
 };
 
 use super::results::{HistoryResults, PageArrival, preview_image};
+use super::timestamps::copy_time_labels;
 
 struct Panel {
     window: glib::WeakRef<adw::ApplicationWindow>,
@@ -31,7 +32,9 @@ struct Panel {
     status: gtk::Label,
     paned: gtk::Paned,
     list_pane: adw::Clamp,
-    preview: gtk::ScrolledWindow,
+    preview: gtk::Box,
+    first_copied: gtk::Label,
+    last_copied: gtk::Label,
     text: gtk::Label,
     picture: gtk::Picture,
     results: RefCell<HistoryResults>,
@@ -109,11 +112,33 @@ pub(in crate::ui) fn show(cx: &mut App) {
     preview_content.set_margin_end(10);
     preview_content.append(&picture);
     preview_content.append(&text);
-    let preview = gtk::ScrolledWindow::builder()
+    let preview_scroll = gtk::ScrolledWindow::builder()
         .min_content_width(128)
         .child(&preview_content)
-        .visible(settings.show_history_preview)
+        .vexpand(true)
         .build();
+    let preview = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    preview.set_visible(settings.show_history_preview);
+    preview.append(&preview_scroll);
+    let times = gtk::Box::new(gtk::Orientation::Vertical, 2);
+    times.set_margin_top(5);
+    times.set_margin_bottom(8);
+    times.set_margin_start(10);
+    times.set_margin_end(10);
+    let copy_time = || {
+        let label = gtk::Label::builder()
+            .xalign(0.)
+            .wrap(true)
+            .visible(false)
+            .build();
+        label.add_css_class("caption");
+        label.add_css_class("dim-label");
+        times.append(&label);
+        label
+    };
+    let first_copied = copy_time();
+    let last_copied = copy_time();
+    preview.append(&times);
     let width = super::geometry::popup_width(geometry, false).as_f32() as i32;
     let list_pane = adw::Clamp::builder()
         .maximum_size(i32::MAX)
@@ -141,6 +166,8 @@ pub(in crate::ui) fn show(cx: &mut App) {
         paned,
         list_pane,
         preview,
+        first_copied,
+        last_copied,
         text,
         picture,
         results: RefCell::default(),
@@ -670,6 +697,14 @@ impl Panel {
 
     fn show_preview(self: &Rc<Self>, row: Option<&gtk::ListBoxRow>) {
         let entry = self.entry(row).map(|(_, entry)| entry);
+        // Recopied items can keep their ID and image while their latest time changes.
+        if let Some(entry) = &entry {
+            let [first, last] = copy_time_labels(entry);
+            self.first_copied.set_label(&first);
+            self.last_copied.set_label(&last);
+        }
+        self.first_copied.set_visible(entry.is_some());
+        self.last_copied.set_visible(entry.is_some());
         let id = entry.as_ref().map(|entry| entry.id);
         if self.current_preview.replace(id) == id {
             return;
