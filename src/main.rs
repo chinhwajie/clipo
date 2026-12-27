@@ -23,12 +23,21 @@ fn run_desktop_command(command: DesktopCommand, cx: &mut App) {
 }
 
 fn main() {
-    #[cfg(target_os = "windows")]
-    core::updates::remove_previous_executable();
     let Ok(root) = core::settings::file::data_directory() else {
         eprintln!("Clipo cannot open its data folder.");
         return;
     };
+    #[cfg(target_os = "windows")]
+    let _instance_lock = match desktop::lock_instance(&root) {
+        Ok(Some(lock)) => lock,
+        Ok(None) => return,
+        Err(error) => {
+            eprintln!("Clipo could not acquire the instance lock: {error}");
+            return;
+        }
+    };
+    #[cfg(target_os = "windows")]
+    core::updates::remove_previous_executable();
     let settings = core::settings::file::load(&root).unwrap_or_else(|_| {
         eprintln!("Could not load settings. Using defaults.");
         Default::default()

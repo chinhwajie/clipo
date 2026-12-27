@@ -1,4 +1,10 @@
-use std::{cell::RefCell, collections::HashMap};
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+    fs::{File, TryLockError},
+    io,
+    path::Path,
+};
 
 use ::windows::{
     Win32::{
@@ -21,6 +27,19 @@ use gpui::{App, Task, Window};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 use super::taskbar_icon::{Backend, Change, Control, app_windows};
+
+pub(crate) fn lock_instance(data_directory: &Path) -> io::Result<Option<File>> {
+    let lock = File::options()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(data_directory.join("instance.lock"))?;
+    match lock.try_lock() {
+        Ok(()) => Ok(Some(lock)),
+        Err(TryLockError::WouldBlock) => Ok(None),
+        Err(TryLockError::Error(error)) => Err(error),
+    }
+}
 
 // Integer resource identifier as passed by the Win32 MAKEINTRESOURCE macro.
 const APP_ICON: PCWSTR = PCWSTR(std::ptr::without_provenance(1));
@@ -182,5 +201,19 @@ fn set_window_style(hwnd: HWND, style: isize) -> bool {
             let _ = ShowWindow(hwnd, show);
         }
         applied
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::lock_instance;
+
+    #[test]
+    fn a_second_instance_can_start_only_after_the_first_releases_the_lock() {
+        let directory = tempfile::tempdir().unwrap();
+        let first = lock_instance(directory.path()).unwrap().unwrap();
+        assert!(lock_instance(directory.path()).unwrap().is_none());
+        drop(first);
+        assert!(lock_instance(directory.path()).unwrap().is_some());
     }
 }

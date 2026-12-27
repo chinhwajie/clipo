@@ -5,6 +5,13 @@ use super::*;
 #[test]
 #[ignore = "requires an installed fixture and local release server"]
 fn install_and_restart() {
+    #[cfg(target_os = "windows")]
+    {
+        use crate::platform::launch_at_login;
+        assert!(!launch_at_login::registered().unwrap());
+        launch_at_login::register().unwrap();
+        assert!(launch_at_login::registered().unwrap());
+    }
     let marker = PathBuf::from(std::env::var_os("CLIPO_UPDATE_TEST_MARKER").unwrap());
     let deadline = Instant::now() + Duration::from_secs(90);
     gpui_platform::headless()

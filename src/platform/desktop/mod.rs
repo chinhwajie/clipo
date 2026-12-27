@@ -14,6 +14,8 @@ pub(crate) use linux::{APP_ID, window_icon};
 pub(super) use macos::appkit_window;
 #[cfg(target_os = "macos")]
 pub(crate) use macos::quit_key::{QuitKeyEvent, QuitKeyMonitor};
+#[cfg(target_os = "windows")]
+pub(crate) use windows::lock_instance;
 
 use async_channel::Receiver;
 use gpui::{App, Application, Global, QuitMode, Window};

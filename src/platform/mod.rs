@@ -4,7 +4,7 @@ pub(crate) mod desktop;
 pub(crate) mod focus;
 mod global_shortcuts;
 pub(crate) mod image_preview;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 pub(crate) mod launch_at_login;
 pub(crate) mod shortcut_labels;
 mod tray;

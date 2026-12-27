@@ -128,6 +128,48 @@ impl SettingsView {
                 },
             ))),
         );
+        #[cfg(target_os = "windows")]
+        let group = group.child({
+            let registered = platform::launch_at_login::registered();
+            let (label, help) = match registered {
+                Ok(true) => (
+                    "Manage in Windows",
+                    "Turn login startup on or off in Windows Settings.",
+                ),
+                Ok(false) => (
+                    "Add to Startup apps",
+                    "Start Clipo in the notification area when you sign in.",
+                ),
+                Err(_) => (
+                    "Manage in Windows",
+                    "Could not read Clipo’s startup registration.",
+                ),
+            };
+            section("Launch at login", help, colors).child(
+                control("launch", colors)
+                    .border_1()
+                    .border_color(colors.border)
+                    .bg(colors.surface)
+                    .hover(move |style| style.bg(colors.hover))
+                    .child(label)
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        if matches!(registered, Ok(false)) {
+                            view.error = match platform::launch_at_login::register() {
+                                Ok(()) => None,
+                                Err(error) => {
+                                    eprintln!(
+                                        "Could not register Clipo for login startup: {error:#}"
+                                    );
+                                    Some("Could not add Clipo to Windows Startup apps.")
+                                }
+                            };
+                            cx.notify();
+                        } else {
+                            cx.open_url("ms-settings:startupapps");
+                        }
+                    })),
+            )
+        });
         let group = group.children(platform::desktop::taskbar_icon::control(window).map(
             |control| {
                 section(control.label, control.help, colors).child(

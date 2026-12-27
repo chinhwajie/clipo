@@ -74,6 +74,20 @@ def verify_version(executable, version, digest):
         raise RuntimeError(f"Expected installed Clipo {version}, found {actual}")
 
 
+def verify_windows_startup(expected_command):
+    import winreg
+    try:
+        with winreg.OpenKey(
+            winreg.HKEY_CURRENT_USER,
+            r"Software\Microsoft\Windows\CurrentVersion\Run",
+        ) as key:
+            actual = winreg.QueryValueEx(key, "Clipo")[0]
+    except FileNotFoundError:
+        actual = None
+    if actual != expected_command:
+        raise RuntimeError(f"Expected Clipo startup command {expected_command!r}, found {actual!r}")
+
+
 def packaged_digest(executable, installer):
     if WINDOWS:
         return hashlib.sha256(executable.read_bytes()).hexdigest()
@@ -155,6 +169,11 @@ def smoke(executable, root, installed_version):
         raise RuntimeError("Clipo did not report the candidate as installed")
     verify_version(installed, version, packaged_digest(replacement, candidate))
     print(f"Verified automatic download, installation and restart from {installed_version} to {version}")
+    if WINDOWS:
+        verify_windows_startup(f'"{installed}"')
+        subprocess.run(f'"{install_dir / "Uninstall.exe"}" /S _?={install_dir}', check=True)
+        verify_windows_startup(None)
+        print("Verified Clipo login startup survives the update and is removed on uninstall")
 
 
 def main():

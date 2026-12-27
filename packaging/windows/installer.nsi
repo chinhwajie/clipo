@@ -12,6 +12,8 @@ SetCompressor /SOLID lzma
 !define MUI_ICON "clipo.ico"
 !define MUI_UNICON "clipo.ico"
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Clipo"
+!define RUN_KEY "Software\Microsoft\Windows\CurrentVersion\Run"
+!define STARTUP_APPROVED_KEY "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_UNPAGE_CONFIRM
@@ -71,6 +73,8 @@ done:
 SectionEnd
 
 Section "Uninstall"
+    DeleteRegValue HKCU "${RUN_KEY}" "Clipo"
+    DeleteRegValue HKCU "${STARTUP_APPROVED_KEY}" "Clipo"
     Delete "$SMPROGRAMS\Clipo.lnk"
     Delete "$INSTDIR\Clipo.exe"
     Delete "$INSTDIR\Clipo.exe.old"
